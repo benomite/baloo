@@ -25,28 +25,31 @@ export async function nextIdOn(
   // pas de catalogue stable cross-engines pour distinguer en amont.
   // Approche pragmatique : tente le union ; si erreur, retombe sur le
   // prefix-only sur la table par défaut `ecritures`.
+  // Tri NUMÉRIQUE sur le suffixe : en tri de chaînes, `…-999` > `…-1000`.
+  const head = `${prefix}-${y}-`;
+  const fmt = (n: number) => `${head}${String(n).padStart(3, '0')}`;
+  const maxSql = (from: string) =>
+    `SELECT MAX(CAST(substr(id, ?) AS INTEGER)) AS n FROM ${from} WHERE id LIKE ?`;
+  const start = head.length + 1;
+
   const union = tables.map((t) => `SELECT id FROM ${t} WHERE id LIKE ?`).join(' UNION ALL ');
   try {
     const row = await db
-      .prepare(`SELECT id FROM (${union}) ORDER BY id DESC LIMIT 1`)
-      .get<{ id: string }>(...tables.map(() => pattern));
-    if (!row) return `${prefix}-${y}-001`;
-    const lastNum = parseInt(row.id.split('-').pop()!, 10);
-    return `${prefix}-${y}-${String(lastNum + 1).padStart(3, '0')}`;
+      .prepare(maxSql(`(${union})`))
+      .get<{ n: number | null }>(start, pattern, ...tables.map(() => pattern));
+    return fmt((row?.n ?? 0) + 1);
   } catch {
     // Table par table, en ignorant celles qui manquent : le max des présentes.
     let lastNum = 0;
     for (const t of tables) {
       try {
-        const row = await db
-          .prepare(`SELECT id FROM ${t} WHERE id LIKE ? ORDER BY id DESC LIMIT 1`)
-          .get<{ id: string }>(pattern);
-        if (row) lastNum = Math.max(lastNum, parseInt(row.id.split('-').pop()!, 10));
+        const row = await db.prepare(maxSql(t)).get<{ n: number | null }>(start, pattern);
+        if (row?.n) lastNum = Math.max(lastNum, row.n);
       } catch {
         // table absente
       }
     }
-    return `${prefix}-${y}-${String(lastNum + 1).padStart(3, '0')}`;
+    return fmt(lastNum + 1);
   }
 }
 
