@@ -67,6 +67,23 @@ describe('createEcriture — transfert interne (corps POST)', () => {
     expect(Object.keys(r.postBody ?? {}).some((k) => k.includes('ecriturecomptabledetails'))).toBe(false);
   });
 
+  // #68 : un compte en source (`comptebancaire` / `caisse`) est débité, un
+  // compte en destination (`comptebancaire2` / `caisse2`) est crédité. Un dépôt
+  // envoyé avec banque ET caisse en source donnait banque −X dans Comptaweb.
+  it.each([
+    ['depot_especes', { comptebancaire: '', caisse: '141', comptebancaire2: '791', caisse2: '' }],
+    ['retrait_especes', { comptebancaire: '791', caisse: '', comptebancaire2: '', caisse2: '141' }],
+    ['transfert_especes', { comptebancaire: '791', caisse: '141', comptebancaire2: '', caisse2: '' }],
+  ] as const)('mode %s : comptes source / destination', async (mode, c) => {
+    const r = await createEcriture({ baseUrl: 'https://cw.test', cookie: '' }, transfert(mode), { dryRun: true });
+    expect(r.postBody).toMatchObject({
+      'ecriturecomptable[comptebancaire]': c.comptebancaire,
+      'ecriturecomptable[caisse]': c.caisse,
+      'ecriturecomptable[comptebancaire2]': c.comptebancaire2,
+      'ecriturecomptable[caisse2]': c.caisse2,
+    });
+  });
+
   it('un transfert sans libellé reste signalé ; une dépense garde ses options et exige une ventilation', async () => {
     const t = await createEcriture({ baseUrl: 'https://cw.test', cookie: '' }, { ...transfert('depot_especes'), libel: ' ' }, { dryRun: true });
     expect(t.warnings).toEqual(['libel vide']);
