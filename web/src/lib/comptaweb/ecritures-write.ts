@@ -106,6 +106,30 @@ export function resolveSelectsEcriture(
   return { depenserecette: type.value, modetransaction: mode.value, caisse };
 }
 
+export interface ComptesTransfert {
+  comptebancaire: string;
+  comptebancaire2: string;
+  caisse: string;
+  caisse2: string;
+}
+
+// Comptes source (`comptebancaire` / `caisse`) et destination
+// (`comptebancaire2` / `caisse2`) du formulaire Comptaweb (#68). Un compte
+// placé en source est débité : remplir banque ET caisse en source donnait
+// caisse −X / banque −X pour un dépôt. Dépôt : caisse → banque ; retrait :
+// banque → caisse. Transfert d'espèces et dépense / recette : comportement
+// d'origine (tout en source), faute de saisie de référence côté Comptaweb.
+export function comptesTransfert(input: CreateEcritureInput, caisse: string): ComptesTransfert {
+  const banque = input.comptebancaireId ?? '';
+  if (input.type === 'transfert_interne' && input.modeTransfert === 'depot_especes') {
+    return { comptebancaire: '', comptebancaire2: banque, caisse, caisse2: '' };
+  }
+  if (input.type === 'transfert_interne' && input.modeTransfert === 'retrait_especes') {
+    return { comptebancaire: banque, comptebancaire2: '', caisse: '', caisse2: caisse };
+  }
+  return { comptebancaire: banque, comptebancaire2: '', caisse, caisse2: '' };
+}
+
 function buildPostBody(
   input: CreateEcritureInput,
   csrfToken: string,
@@ -124,14 +148,15 @@ function buildPostBody(
   body.set('ecriturecomptable[montant_ancv]', '0,00');
   body.set('ecriturecomptable[numeropiece]', input.numeropiece ?? '');
   body.set('ecriturecomptable[modetransaction]', selects.modetransaction);
-  body.set('ecriturecomptable[comptebancaire]', input.comptebancaireId ?? '');
-  body.set('ecriturecomptable[comptebancaire2]', '');
+  const comptes = comptesTransfert(input, selects.caisse);
+  body.set('ecriturecomptable[comptebancaire]', comptes.comptebancaire);
+  body.set('ecriturecomptable[comptebancaire2]', comptes.comptebancaire2);
   body.set('ecriturecomptable[chequier]', input.chequierId ?? '');
   body.set('ecriturecomptable[chequenum]', input.chequenumValue ?? '');
   body.set('ecriturecomptable[cartebancaire]', input.cartebancaireId ?? '');
   body.set('ecriturecomptable[carteprocurement]', input.carteprocurementId ?? '');
-  body.set('ecriturecomptable[caisse]', selects.caisse);
-  body.set('ecriturecomptable[caisse2]', '');
+  body.set('ecriturecomptable[caisse]', comptes.caisse);
+  body.set('ecriturecomptable[caisse2]', comptes.caisse2);
   body.set('ecriturecomptable[tierscateg]', input.tiersCategId);
   body.set('ecriturecomptable[tiersstructure]', input.tiersStructureId);
   input.ventilations.forEach((v, i) => {

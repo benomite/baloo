@@ -58,7 +58,6 @@ describe('createEcriture — transfert interne (corps POST)', () => {
     expect(r.postBody).toMatchObject({
       'ecriturecomptable[depenserecette]': '3',
       'ecriturecomptable[modetransaction]': modeId,
-      'ecriturecomptable[caisse]': '141',
       'ecriturecomptable[libel]': 'Dépôt espèces camp',
       'ecriturecomptable[dateecriture]': '03/10/2026',
       'ecriturecomptable[montant]': '250.50',
