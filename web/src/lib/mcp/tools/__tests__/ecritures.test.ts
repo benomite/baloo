@@ -51,6 +51,7 @@ describe('ecritures tools (Vague 4 — étendus)', () => {
   it('expose list_ecritures + update_ecriture + batch_update_ecritures + ventiler_ecriture + fusionner_brouillons (sans create_ecriture)', () => {
     expect(Object.keys(tools).sort()).toEqual([
       'batch_update_ecritures',
+      'export_ecritures_csv',
       'fusionner_brouillons',
       'list_ecritures',
       'update_ecriture',

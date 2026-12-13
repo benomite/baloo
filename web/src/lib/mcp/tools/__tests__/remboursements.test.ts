@@ -48,8 +48,10 @@ describe('remboursements tools (Vague 3 + parité MCP)', () => {
   const tools = captureTools(registerRemboursementTools);
   beforeEach(() => vi.clearAllMocks());
 
-  it('expose les 4 tools (list, create, update, transition)', () => {
+  it('expose les 6 tools (list, create, update, transition, convert, create_ecriture)', () => {
     expect(Object.keys(tools).sort()).toEqual([
+      'convert_remboursement_to_depot',
+      'create_ecriture_remboursement',
       'create_remboursement',
       'list_remboursements',
       'transition_remboursement',
