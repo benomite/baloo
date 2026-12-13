@@ -12,12 +12,7 @@ export async function getClotureReport(year: number, month: number): Promise<Clo
   return computeClotureReport(groupId, year, month);
 }
 
-export function previousMonth(today = new Date()): { year: number; month: number } {
-  const year = today.getFullYear();
-  const month = today.getMonth() + 1; // courant 1-12
-  if (month === 1) return { year: year - 1, month: 12 };
-  return { year, month: month - 1 };
-}
+export { previousMonth } from '../services/cloture';
 
 export function buildMonthOptions(today = new Date(), depth = 12): Array<{ year: number; month: number; label: string }> {
   const out: Array<{ year: number; month: number; label: string }> = [];

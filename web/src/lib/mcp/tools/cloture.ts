@@ -1,8 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
-import { computeClotureReport } from '@/lib/services/cloture';
-import { previousMonth } from '@/lib/queries/cloture';
+import { computeClotureReport, previousMonth } from '@/lib/services/cloture';
 
 // Parité MCP ↔ app (ADR-038) pour la page /cloture : même service
 // (`computeClotureReport`), donc mêmes contrôles et mêmes chiffres. Lecture

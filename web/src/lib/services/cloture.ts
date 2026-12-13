@@ -37,6 +37,13 @@ export const FRENCH_MONTHS = [
   'décembre',
 ];
 
+export function previousMonth(today = new Date()): { year: number; month: number } {
+  const year = today.getFullYear();
+  const month = today.getMonth() + 1; // courant 1-12
+  if (month === 1) return { year: year - 1, month: 12 };
+  return { year, month: month - 1 };
+}
+
 export async function computeClotureReport(
   groupId: string,
   year: number,
