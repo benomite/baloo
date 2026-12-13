@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError } from '../errors';
 import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listTodos,
@@ -54,7 +55,7 @@ export function registerTodoTools(server: McpServer, ctx: McpContext) {
     async ({ id }) => {
       const updated = await completeTodo(todoCtx, id);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Tâche ${id} introuvable.` }] };
+        return notFoundError('Tâche', id, 'list_todos');
       }
       return { content: [{ type: 'text' as const, text: `Tâche ${id} cochée.` }] };
     },
@@ -79,7 +80,7 @@ export function registerTodoTools(server: McpServer, ctx: McpContext) {
       const { id, ...patch } = params;
       const updated = await updateTodo(todoCtx, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Tâche ${id} introuvable.` }] };
+        return notFoundError('Tâche', id, 'list_todos');
       }
       return { content: [{ type: 'text' as const, text: `Tâche ${id} mise à jour.` }] };
     },

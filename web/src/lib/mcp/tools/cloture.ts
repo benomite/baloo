@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { forbiddenError } from '../errors';
 import { computeClotureReport, previousMonth } from '@/lib/services/cloture';
 
 // Parité MCP ↔ app (ADR-038) pour la page /cloture : même service
@@ -21,8 +22,7 @@ export function registerClotureTools(server: McpServer, ctx: McpContext) {
     async ({ mois }) => {
       // Comme `requireAdmin` sur la page /cloture.
       if (ctx.role !== 'tresorier' && ctx.role !== 'RG') {
-        const refus = { ok: false, error: 'Action réservée aux trésoriers / RG.' };
-        return { content: [{ type: 'text' as const, text: JSON.stringify(refus) }] };
+        return forbiddenError('le contrôle de clôture', 'aux trésoriers / RG');
       }
       const def = previousMonth();
       const [y, m] = mois ? mois.split('-').map(Number) : [def.year, def.month];

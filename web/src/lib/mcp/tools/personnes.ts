@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError } from '../errors';
 import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listPersonnes,
@@ -93,7 +94,7 @@ export function registerPersonneTools(server: McpServer, ctx: McpContext) {
       const { id, ...patch } = params;
       const updated = await updatePersonne({ groupId: ctx.groupId }, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Personne ${id} introuvable.` }] };
+        return notFoundError('Personne', id, 'list_personnes');
       }
       return { content: [{ type: 'text' as const, text: `Personne ${id} mise à jour.` }] };
     },

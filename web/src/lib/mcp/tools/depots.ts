@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { forbiddenError, invalidArgError, serviceError, toolError } from '../errors';
 import {
   rejectDepot,
   updateDepot,
@@ -20,12 +21,11 @@ const SUBMIT_ROLES = ['tresorier', 'RG', 'chef', 'membre', 'equipier', 'parent']
 const json = (data: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
 });
-const refus = (error: string) => json({ ok: false, error });
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const refus = (error: string, hint?: string) => toolError(error, hint);
 
 export function registerDepotsTools(server: McpServer, ctx: McpContext) {
   const isAdmin = ADMIN_ROLES.includes(ctx.role);
-  const adminOnly = 'Action réservée aux trésoriers / RG.';
+  const adminOnly = (action: string) => forbiddenError(action, 'aux trésoriers / RG');
 
   server.tool(
     'reject_depot',
@@ -35,14 +35,15 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
       motif: z.string().describe('Motif du rejet (obligatoire)'),
     },
     async (params) => {
-      if (!isAdmin) return refus(adminOnly);
+      if (!isAdmin) return adminOnly('rejeter un dépôt');
       const motif = params.motif?.trim() ?? '';
-      if (!params.depot_id || !motif) return refus('Motif obligatoire.');
+      if (!motif) return invalidArgError('motif', 'un texte non vide (motif du rejet, obligatoire)');
+      if (!params.depot_id) return invalidArgError('depot_id', "l'identifiant d'un dépôt (inbox_list_orphan_justifs)");
       try {
         const depot = await rejectDepot({ groupId: ctx.groupId, userId: ctx.userId }, params.depot_id, motif);
         return json({ ok: true, depot });
       } catch (err) {
-        return refus(messageOf(err));
+        return serviceError(err, 'Vérifie depot_id : seul un dépôt « à traiter » peut être rejeté (inbox_list_orphan_justifs).');
       }
     },
   );
@@ -62,12 +63,18 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
       activite_id: z.string().nullable().optional(),
     },
     async (params) => {
-      if (!isAdmin && !SUBMIT_ROLES.includes(ctx.role)) return refus('Rôle non autorisé.');
+      if (!isAdmin && !SUBMIT_ROLES.includes(ctx.role)) {
+        return forbiddenError('modifier un dépôt', 'aux rôles qui déposent des justificatifs');
+      }
       const titre = params.titre?.trim() ?? '';
-      if (!params.depot_id || !titre) return refus('Titre obligatoire.');
+      if (!titre) return invalidArgError('titre', 'un texte non vide (titre du dépôt, obligatoire)');
+      if (!params.depot_id) return invalidArgError('depot_id', "l'identifiant d'un dépôt (inbox_list_orphan_justifs)");
       const existing = await getDepot({ groupId: ctx.groupId }, params.depot_id);
       if (!existing || (!isAdmin && !canEditDepot(existing, { userId: ctx.userId, isAdmin }))) {
-        return refus('Dépôt introuvable ou non modifiable.');
+        return refus(
+          'Dépôt introuvable ou non modifiable.',
+          'Vérifie depot_id (inbox_list_orphan_justifs) : seul un dépôt « à traiter », à toi (ou à tout le monde pour un trésorier / RG), est modifiable.',
+        );
       }
       // Mise à jour partielle : un paramètre omis garde la valeur en base ;
       // `null` (ou chaîne vide) efface le champ.
@@ -79,7 +86,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
           try {
             amount_cents = parseAmount(amountRaw);
           } catch {
-            return refus(`Montant invalide : "${amountRaw}". Utilise le format 12,50.`);
+            return invalidArgError('montant', 'un montant au format français, ex. "12,50"', amountRaw);
           }
         }
       }
@@ -110,7 +117,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
         });
         return json({ ok: true, depot });
       } catch (err) {
-        return refus(messageOf(err));
+        return serviceError(err, 'Vérifie les identifiants (category_id, unite_id… via list_categories / list_unites).');
       }
     },
   );
@@ -123,7 +130,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
       remboursement_id: z.string(),
     },
     async (params) => {
-      if (!isAdmin) return refus(adminOnly);
+      if (!isAdmin) return adminOnly('rattacher un dépôt à un remboursement');
       try {
         const depot = await attachDepotToRemboursement(
           { groupId: ctx.groupId, userId: ctx.userId },
@@ -132,7 +139,10 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
         );
         return json({ ok: true, depot });
       } catch (err) {
-        return refus(messageOf(err));
+        return serviceError(
+          err,
+          'Vérifie depot_id (inbox_list_orphan_justifs) et remboursement_id (list_remboursements) : la demande ne doit pas être terminée ni refusée.',
+        );
       }
     },
   );
@@ -145,7 +155,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
       ecriture_id: z.string().describe('Écriture qui reçoit une copie du justif'),
     },
     async (params) => {
-      if (!isAdmin) return refus(adminOnly);
+      if (!isAdmin) return adminOnly('partager un dépôt vers une écriture');
       try {
         const { copied } = await shareDepotToEcriture(
           { groupId: ctx.groupId },
@@ -154,7 +164,10 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
         );
         return json({ ok: true, copied });
       } catch (err) {
-        return refus(messageOf(err));
+        return serviceError(
+          err,
+          'Vérifie depot_id : il doit être déjà rattaché à une écriture (inbox_link), et ecriture_id (list_ecritures).',
+        );
       }
     },
   );

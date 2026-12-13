@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError, parseAmountArg, toolError } from '../errors';
 import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listCamps,
@@ -79,7 +80,7 @@ export function registerCampsTools(server: McpServer, ctx: McpContext) {
     async ({ id, statut }) => {
       const res = await updateCampStatut(campCtx, id, statut);
       if (!res.ok) {
-        return { content: [{ type: 'text' as const, text: `Erreur : ${res.error}` }] };
+        return toolError(res.error ?? 'Mise à jour impossible.', "Vérifie l'id du camp (list_camps) et l'ordre des statuts : preparation → en_cours → cloture.");
       }
       return { content: [{ type: 'text' as const, text: `Camp ${id} mis à jour → statut '${statut}'.` }] };
     },
@@ -93,9 +94,7 @@ export function registerCampsTools(server: McpServer, ctx: McpContext) {
     },
     async ({ camp_id }) => {
       const b = await getCampBilan(campCtx, camp_id);
-      if (!b) {
-        return { content: [{ type: 'text' as const, text: 'Camp introuvable.' }] };
-      }
+      if (!b) return notFoundError('Camp', camp_id, 'list_camps');
       const ticketsNonRattaches = b.depotsOrphelins.filter((d) => d.statut === 'a_traiter');
       const ligneEcriture = (e: (typeof b.ecritures)[number]) => ({
         id: e.id,
@@ -180,9 +179,7 @@ export function registerCampsTools(server: McpServer, ctx: McpContext) {
     },
     async ({ camp_id, limit, offset }) => {
       const data = await listAvancesForCamp(campCtx, camp_id);
-      if (!data) {
-        return { content: [{ type: 'text' as const, text: 'Camp introuvable.' }] };
-      }
+      if (!data) return notFoundError('Camp', camp_id, 'list_camps');
       const items = data.avances.map((a) => ({
         ...a,
         montant: formatAmount(a.montant_cents),
@@ -216,7 +213,9 @@ export function registerCampsTools(server: McpServer, ctx: McpContext) {
       notes: z.string().optional(),
     },
     async (params) => {
-      const montant_cents = parseAmount(params.montant);
+      const parsed = parseAmountArg('montant', params.montant, parseAmount);
+      if ('error' in parsed) return parsed.error;
+      const montant_cents = parsed.cents;
       const res = await createAvance(
         campCtx,
         {
@@ -230,7 +229,7 @@ export function registerCampsTools(server: McpServer, ctx: McpContext) {
         },
       );
       if (!res.ok) {
-        return { content: [{ type: 'text' as const, text: `Erreur : ${res.error}` }] };
+        return toolError(res.error ?? 'Création impossible.', 'Vérifie camp_id (list_camps) et les autres arguments (montant, mode, ecriture_id).');
       }
       return {
         content: [
@@ -251,10 +250,12 @@ export function registerCampsTools(server: McpServer, ctx: McpContext) {
       montant_rendu: z.string().describe("Montant rendu par le bénéficiaire en format français, ex: '42,50'. Mettre '0' ou '0,00' si rien n'est rendu."),
     },
     async ({ id, montant_rendu }) => {
-      const rendu_cents = parseAmount(montant_rendu === '' ? '0' : montant_rendu);
+      const parsed = parseAmountArg('montant_rendu', montant_rendu === '' ? '0' : montant_rendu, parseAmount);
+      if ('error' in parsed) return parsed.error;
+      const rendu_cents = parsed.cents;
       const res = await cloturerAvance(campCtx, id, rendu_cents);
       if (!res.ok) {
-        return { content: [{ type: 'text' as const, text: `Erreur : ${res.error}` }] };
+        return toolError(res.error ?? 'Clôture impossible.', "Vérifie l'id de l'avance (list_avances_camp) et que le montant rendu ne dépasse pas l'avance.");
       }
       return {
         content: [
@@ -276,7 +277,7 @@ export function registerCampsTools(server: McpServer, ctx: McpContext) {
     async ({ id }) => {
       const res = await rouvrirAvance(campCtx, id);
       if (!res.ok) {
-        return { content: [{ type: 'text' as const, text: `Erreur : ${res.error}` }] };
+        return toolError(res.error ?? 'Réouverture impossible.', "Vérifie l'id de l'avance avec list_avances_camp : seule une avance clôturée peut être rouverte.");
       }
       return { content: [{ type: 'text' as const, text: `Avance ${id} rouverte (statut 'versee').` }] };
     },

@@ -262,7 +262,8 @@ describe('via le MCP : mêmes règles', () => {
       date_depense: '2026-10-04',
       nature: 'Essence',
     });
-    expect(JSON.stringify(r)).toMatch(/attestation sur l'honneur/);
+    expect(JSON.stringify(r)).toMatch(/Argument « attestation » invalide/);
+    expect(JSON.stringify(r)).toContain('"isError":true');
     const n = await db.prepare('SELECT COUNT(*) AS n FROM abandons_frais').get<{ n: number }>();
     expect(n?.n).toBe(0);
   });
@@ -271,7 +272,8 @@ describe('via le MCP : mêmes règles', () => {
     const a = await declareAbandon(DONATEUR, { ...SAISIE, attestation: true });
 
     const refus = await tresoMcp.update_abandon.handler({ id: a.id, montant: '1,00' });
-    expect(JSON.stringify(refus)).toMatch(/attestation sur l'honneur/);
+    expect(JSON.stringify(refus)).toMatch(/Argument « attestation » invalide/);
+    expect(JSON.stringify(refus)).toContain('"isError":true');
     expect((await getAbandon({ groupId: 'g' }, a.id))?.amount_cents).toBe(12_340);
 
     await tresoMcp.update_abandon.handler({ id: a.id, montant: '99,00', attestation: true });

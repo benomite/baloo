@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { invalidCombinationError, serviceError } from '../errors';
 import {
   listInboxItems,
   findSuggestionsForEcriture,
@@ -81,14 +82,10 @@ export function registerInboxTools(server: McpServer, ctx: McpContext) {
     },
     async (params) => {
       if (!!params.ecriture_id === !!params.depot_id) {
-        return {
-          content: [
-            {
-              type: 'text' as const,
-              text: 'Erreur : fournir exactement un de ecriture_id ou depot_id.',
-            },
-          ],
-        };
+        return invalidCombinationError(
+          ['ecriture_id', 'depot_id'],
+          'fournir exactement un des deux (ecriture_id pour chercher un dépôt, depot_id pour chercher une écriture)',
+        );
       }
       if (params.ecriture_id) {
         const matches = await findSuggestionsForEcriture({ groupId: ctx.groupId }, params.ecriture_id);
@@ -133,12 +130,10 @@ export function registerInboxTools(server: McpServer, ctx: McpContext) {
           ],
         };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return {
-          content: [
-            { type: 'text' as const, text: JSON.stringify({ ok: false, error: msg }, null, 2) },
-          ],
-        };
+        return serviceError(
+          err,
+          'Vérifie ecriture_id (inbox_list_orphan_ecritures) et depot_id (inbox_list_orphan_justifs).',
+        );
       }
     },
   );
@@ -164,12 +159,10 @@ export function registerInboxTools(server: McpServer, ctx: McpContext) {
           ],
         };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return {
-          content: [
-            { type: 'text' as const, text: JSON.stringify({ ok: false, error: msg }, null, 2) },
-          ],
-        };
+        return serviceError(
+          err,
+          "Vérifie depot_id : seul un dépôt déjà rattaché à une écriture peut être détaché (list_depots).",
+        );
       }
     },
   );
