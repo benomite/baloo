@@ -8,6 +8,7 @@ import {
   signAndRefreshRemboursementPdf,
   expireValidationSignaturesAndRefresh,
 } from './remboursement-signing';
+import { recordRemboursementEvent } from './remboursement-historique';
 import { sendRemboursementStatusChangedEmail } from '../email/remboursement';
 import { notifierRgAContresigner, notifierRemboursementRessoumis } from './demande-notifications';
 import { resolveAppUrl } from '../app-url';
@@ -146,6 +147,19 @@ export async function applyRemboursementTransition(
       ...(targetStatus === 'refuse' ? { motif_refus: motif } : {}),
     },
   );
+
+  // Historique (#150) : le refus et son motif, la resoumission et le refus
+  // qu'elle clôt, restent consultables même si motif_refus est réécrit.
+  if (targetStatus === 'refuse' || targetStatus === 'a_traiter') {
+    try {
+      await recordRemboursementEvent(id, targetStatus === 'refuse' ? 'refuse' : 'resoumis', {
+        motif: targetStatus === 'refuse' ? motif : rbt.motif_refus,
+        acteurUserId: ctx.userId,
+      });
+    } catch (err) {
+      logError('remboursements', 'Historique non écrit', err);
+    }
+  }
 
   // 6. Signature électronique (best-effort — ne bloque pas la transition)
   if (targetStatus === 'valide_tresorier' || targetStatus === 'valide_rg') {
