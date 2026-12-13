@@ -4,6 +4,7 @@ import { nullIfEmpty } from '../utils/form';
 import { uniteScopeSql } from '../scope';
 import { isModeTransfert, type Ecriture, type EcritureStatus, type EcritureType, type ModeTransfert } from '../types';
 import { isMirrorStatus, pendingStatuses, STATUT_FUSIONNE } from './ecritures-status';
+import { lockReason } from './ecritures-update-report';
 import { purgeRejetsPourEcriture } from './inbox-rejets';
 
 export interface EcritureContext {
@@ -514,9 +515,16 @@ export interface BatchPatch {
   description_prefix?: string;
 }
 
+export interface BatchEntryReport {
+  id: string;
+  applied: string[];
+  not_applied: { field: string; reason: string }[];
+}
+
 export interface BatchResult {
   updated: number;
   skipped: number;
+  entries?: BatchEntryReport[];
 }
 
 // Mise à jour en masse : n'agit que sur les écritures modifiables
@@ -552,7 +560,24 @@ export async function batchUpdateEcritures(
 
   const editable = rows.filter((r) => !isMirrorStatus(r.status) && r.status !== STATUT_FUSIONNE);
   const skipped = ids.length - editable.length;
-  if (editable.length === 0) return { updated: 0, skipped };
+
+  // Rapport par écriture : en batch, une écriture verrouillée (Comptaweb /
+  // fusionnée) n'est touchée en rien ; un id inconnu non plus.
+  const requested = [
+    ...(['unite_id', 'category_id', 'activite_id', 'mode_paiement_id', 'carte_id', 'justif_attendu'] as const).filter(
+      (f) => patch[f] !== undefined,
+    ),
+    ...(prefix ? ['description_prefix'] : []),
+  ];
+  const editableIds = new Set(editable.map((r) => r.id));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const entries: BatchEntryReport[] = [...new Set(ids)].map((id) => {
+    if (editableIds.has(id)) return { id, applied: [...requested], not_applied: [] };
+    const row = byId.get(id);
+    const reason = row ? (lockReason(row.status) ?? 'écriture non modifiable') : 'écriture introuvable';
+    return { id, applied: [], not_applied: requested.map((field) => ({ field, reason })) };
+  });
+  if (editable.length === 0) return { updated: 0, skipped, entries };
 
   await db.transaction(async (txDb) => {
     const updateCore = setClauses.length > 0
@@ -573,5 +598,5 @@ export async function batchUpdateEcritures(
     }
   });
 
-  return { updated: editable.length, skipped };
+  return { updated: editable.length, skipped, entries };
 }

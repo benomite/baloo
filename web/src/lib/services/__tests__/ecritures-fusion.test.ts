@@ -388,7 +388,7 @@ describe('après fusion : une seule ligne dans le journal et les totaux', () => 
     expect((await row('ECR-1'))?.category_id).toBe('CAT-Z');
 
     const batch = await batchUpdateEcritures(ctx, ['ECR-1', 'ECR-2'], { category_id: 'CAT-Y' });
-    expect(batch).toEqual({ updated: 1, skipped: 1 });
+    expect(batch).toMatchObject({ updated: 1, skipped: 1 });
     expect((await row('ECR-2'))?.category_id).toBeNull();
     expect((await row('ECR-1'))?.category_id).toBe('CAT-Y');
   });

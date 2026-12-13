@@ -8,6 +8,7 @@ import { fusionnerBrouillons } from '@/lib/services/ecritures-fusion';
 import { ECRITURE_STATUSES, ECRITURE_TYPES, MODES_TRANSFERT, type EcritureStatus } from '@/lib/types';
 import { pendingStatuses } from '@/lib/services/ecritures-status';
 import { parseAmount } from '@/lib/format';
+import { buildUpdateReport, describeNotApplied } from '@/lib/services/ecritures-update-report';
 
 const ECRITURE_STATUS_ENUM = z.enum(ECRITURE_STATUSES);
 
@@ -149,7 +150,8 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
       "Ne crée RIEN et n'envoie rien : pour envoyer le brouillon à Comptaweb, push_brouillon_comptaweb (aperçu puis confirmation) ;",
       'pour créer un brouillon sans ligne bancaire, create_brouillon_ecriture.',
       'Une fois l\'écriture dans Comptaweb (mirror/divergent), ces champs deviennent la source de vérité Comptaweb et sont',
-      'silencieusement ignorés ici ; seuls notes et justif_attendu (champs Baloo-only) restent modifiables. Pour corriger',
+      'ignorés ici ; seuls notes et justif_attendu (champs Baloo-only) restent modifiables. La réponse liste `applied` et,',
+      '`not_applied` (champ + raison) ; si AUCUN champ demandé n\'a pu être appliqué, l\'appel est une erreur. Pour corriger',
       'une écriture déjà dans CW, modifie côté Comptaweb et la sync Baloo reflétera.',
       'IMPORTANT — TITRE : si list_ecritures renvoie `titre_a_renommer: 1`, la `description` est encore le libellé bancaire',
       'BRUT (ex. « PAIEMENT C. PROC … FR FRANCE ») jamais personnalisé. Renseigner un titre parlant (ce qui a été payé / la',
@@ -198,6 +200,26 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
       if (!updated) {
         return { content: [{ type: 'text' as const, text: `Écriture ${id} introuvable.` }] };
       }
+      const requested = Object.entries(patch)
+        .filter(([, v]) => v !== undefined)
+        .map(([k]) => k);
+      const report = buildUpdateReport(
+        requested,
+        updated.status,
+        updated.type,
+        (patch as { mode_transfert?: unknown }).mode_transfert,
+      );
+      if (requested.length > 0 && report.applied.length === 0) {
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: `Aucun champ demandé n'a pu être appliqué sur ${id} — ${describeNotApplied(report.not_applied)}.`,
+            },
+          ],
+          isError: true,
+        };
+      }
       return {
         content: [
           {
@@ -205,6 +227,8 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
             text: JSON.stringify(
               {
                 ok: true,
+                applied: report.applied,
+                not_applied: report.not_applied,
                 ecriture: {
                   id: updated.id,
                   status: updated.status as EcritureStatus,
@@ -240,7 +264,8 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
     [
       "Met à jour en masse un lot d'écritures (imputation : catégorie, unité, activité, mode de paiement, carte, justif_attendu).",
       'Seules les écritures modifiables (draft / pending_cw / pending_sync) sont affectées ;',
-      'les écritures déjà dans Comptaweb (mirror / divergent) sont silencieusement ignorées (skipped).',
+      'sur une écriture déjà dans Comptaweb (mirror / divergent) seul justif_attendu s\'applique ; la réponse détaille par écriture (`entries`)',
+      'les champs appliqués et ceux non appliqués avec la raison. Si rien n\'a pu être appliqué nulle part, l\'appel est une erreur.',
       'Pas de push Comptaweb — identique à update_ecriture, mais sur plusieurs écritures à la fois.',
     ].join(' '),
     {
@@ -256,6 +281,21 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
     },
     async ({ ids, patch }) => {
       const result = await batchUpdateEcritures(ecritureCtx, ids, patch);
+      const entries = result.entries ?? [];
+      if (entries.length > 0 && entries.every((e) => e.applied.length === 0)) {
+        const detail = entries
+          .map((e) => `${e.id} (${describeNotApplied(e.not_applied)})`)
+          .join(' ; ');
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: `Aucun champ demandé n'a pu être appliqué sur aucune écriture — ${detail}.`,
+            },
+          ],
+          isError: true,
+        };
+      }
       return {
         content: [
           {
