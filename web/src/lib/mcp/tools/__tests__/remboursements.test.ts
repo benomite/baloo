@@ -20,7 +20,6 @@ const FAKE = {
 
 vi.mock('@/lib/services/remboursements', () => ({
   listRemboursements: vi.fn(async () => [FAKE]),
-  createRemboursement: vi.fn(async () => FAKE),
   updateRemboursement: vi.fn(async () => FAKE),
 }));
 
@@ -71,17 +70,7 @@ describe('remboursements tools (Vague 3 + parité MCP)', () => {
     expect(parsed[0].montant).toMatch(/32,00/);
   });
 
-  it('create_remboursement parse le montant', async () => {
-    const r = await tools.create_remboursement.handler({
-      demandeur: 'Marie Martin',
-      montant: '32,00',
-      date_depense: '2026-05-10',
-      nature: 'Transport',
-    });
-    const parsed = parseToolResult(r) as { id: string; montant: string };
-    expect(parsed.id).toBe('RBT-2026-001');
-    expect(parsed.montant).toMatch(/32,00/);
-  });
+  // create_remboursement : couvert sur BDD réelle par demandes-parite-app.test.ts (#78).
 
   it('update_remboursement met à jour sans status', async () => {
     const r = await tools.update_remboursement.handler({ id: 'RBT-2026-001', notes: 'ok' });

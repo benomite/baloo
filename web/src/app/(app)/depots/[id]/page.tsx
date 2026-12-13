@@ -53,7 +53,7 @@ export default async function DepotDetailPage({
   return (
     <div className="max-w-3xl mx-auto">
       <PageHeader
-        eyebrow={{ label: isOwner ? 'Mes dépôts' : 'Dépôts', href: isOwner ? '/depots/mes' : '/depots' }}
+        eyebrow={{ label: isOwner ? 'Mes demandes' : 'Dépôts', href: isOwner ? '/demandes' : '/depots' }}
         title={depot.titre}
         subtitle={depot.id}
         actions={

@@ -706,5 +706,11 @@ export async function ensureAuthSchema(): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_ecritures_fusionne_dans ON ecritures(fusionne_dans_id)',
   );
 
+  // Écriture annoncée avant sa ligne bancaire (ticket #70) : le scan la
+  // rattache à la ligne qui arrive. Nullable, aucun backfill.
+  if (!hasEcr('attend_ligne_bancaire')) {
+    await db.exec('ALTER TABLE ecritures ADD COLUMN attend_ligne_bancaire INTEGER');
+  }
+
   ensured = true;
 }

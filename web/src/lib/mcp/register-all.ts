@@ -1,7 +1,9 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpContext } from './auth';
 import { registerOverviewTools } from './tools/overview';
+import { registerQueFaireTools } from './tools/que-faire';
 import { registerEcrituresTools } from './tools/ecritures';
+import { registerEcrituresComptawebTools } from './tools/ecritures-comptaweb';
 import { registerRechercheTools } from './tools/recherche';
 import { registerReferenceTools } from './tools/reference';
 import { registerPersonneTools } from './tools/personnes';
@@ -34,6 +36,10 @@ import { registerRelanceTools } from './tools/relances';
 
 // #86 : +4 tools cycle de vie des écritures (supprimer_brouillon,
 // restaurer_ecriture_en_brouillon, purger_ecritures_supprimees_cw, resync_ecriture).
+//
+// #70 : +2 tools brouillons bancaires ↔ Comptaweb (create_brouillon_ecriture,
+// push_brouillon_comptaweb). ADR-037 levé pour les écritures bancaires : aperçu
+// (dry_run) puis envoi réel sur confirmation explicite (jeton de l'aperçu).
 //
 // #61 : +3 tools caisse ↔ Comptaweb (list_mouvements_caisse_baloo_only,
 // push_mouvement_caisse_comptaweb, rapprocher_mouvement_caisse_comptaweb). La caisse suit le modèle des
@@ -80,9 +86,12 @@ import { registerRelanceTools } from './tools/relances';
 export function registerAllTools(server: McpServer, ctx: McpContext): void {
   // Phase 1 — tools historiques (3)
   registerOverviewTools(server, ctx);
+  // #74 — que_faire : « que dois-je faire maintenant ? » en un appel.
+  registerQueFaireTools(server, ctx);
   registerEcrituresTools(server, ctx);
   // #86 : cycle de vie d'une écriture (supprimer brouillon, restaurer, purger, resync).
   registerEcrituresCycleVieTools(server, ctx);
+  registerEcrituresComptawebTools(server, ctx);
   registerRechercheTools(server, ctx);
 
   // Vague 1 — Référentiels + Annuaire + Groupe (9 tools)

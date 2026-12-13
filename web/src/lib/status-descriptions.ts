@@ -46,6 +46,19 @@ export function describeRembsStatus(status: string): StatusDescription {
   }
 }
 
+export function describeDepotStatus(statut: string): StatusDescription {
+  switch (statut) {
+    case 'a_traiter':
+      return { text: 'Reçu — le trésorier va le rattacher à la dépense.' };
+    case 'rattache':
+      return { text: 'Rattaché à la dépense par le trésorier. Rien d’autre à faire.' };
+    case 'rejete':
+      return { text: 'Rejeté par le trésorier — le motif est sur le détail.' };
+    default:
+      return { text: statut };
+  }
+}
+
 export function describeAbandonStatus(
   status: string,
   cerfaEmis: boolean,

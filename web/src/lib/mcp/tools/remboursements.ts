@@ -1,12 +1,16 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
-import {
-  listRemboursements,
-  createRemboursement,
-  updateRemboursement,
-} from '@/lib/services/remboursements';
+import { listRemboursements, updateRemboursement } from '@/lib/services/remboursements';
 import { applyRemboursementTransition } from '@/lib/services/remboursement-transition';
+import {
+  createDemandeRemboursement,
+  resolveDemandeOwner,
+  type DemandeLigneInput,
+} from '@/lib/services/remboursement-demande';
+import { attachJustificatif, validateJustifAttachment } from '@/lib/services/justificatifs';
+import { parseDistanceToDixiemes } from '@/lib/services/km';
+import { resolveScopedUnite } from '@/lib/scope';
 import { REMBOURSEMENT_STATUSES } from '@/lib/types';
 import { formatAmount, parseAmount } from '@/lib/format';
 import { getDb } from '@/lib/db';
@@ -14,13 +18,64 @@ import { getRemboursement } from '@/lib/services/remboursements';
 import { convertRemboursementToDepot } from '@/lib/services/remboursement-convert';
 import { createEcritureAndTerminer } from '@/lib/services/remboursement-link-flow';
 import { canConvertRemboursement } from '@/lib/actions/remboursements/convert-guard';
+import { logError } from '@/lib/log';
+import { SUBMIT_ROLES } from '@/lib/auth/access';
 
 const RBT_STATUS = z.enum(REMBOURSEMENT_STATUSES);
+
+interface Fichier {
+  filename: string;
+  content: Buffer;
+  mime_type: string | null;
+}
+
+function toFichier(f: { filename: string; content_base64: string; mime_type?: string }): Fichier {
+  return {
+    filename: f.filename,
+    content: Buffer.from(f.content_base64, 'base64'),
+    mime_type: f.mime_type ?? null,
+  };
+}
+
+// Même validation que `parseLignesFromForm` (app).
+function parseLigne(
+  l: { type?: 'depense' | 'km'; date: string; nature: string; montant?: string; km?: string },
+  i: number,
+): DemandeLigneInput {
+  const n = i + 1;
+  if (!l.date || !l.nature.trim()) throw new Error(`Ligne ${n} incomplète.`);
+  if (l.type === 'km') {
+    if (!l.km?.trim()) throw new Error(`Ligne ${n} : nombre de km requis.`);
+    let d: number;
+    try {
+      d = parseDistanceToDixiemes(l.km.trim());
+    } catch {
+      throw new Error(`Ligne ${n} : distance invalide « ${l.km} ».`);
+    }
+    return { type: 'km', date: l.date, nature: l.nature.trim(), amount_cents: 0, distance_km_dixiemes: d };
+  }
+  if (!l.montant?.trim()) throw new Error(`Ligne ${n} incomplète.`);
+  let amount: number;
+  try {
+    amount = parseAmount(l.montant.trim());
+  } catch {
+    throw new Error(`Ligne ${n} : montant invalide « ${l.montant} ».`);
+  }
+  return { type: 'depense', date: l.date, nature: l.nature.trim(), amount_cents: amount, distance_km_dixiemes: null };
+}
 
 export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
   const rbtCtx = {
     groupId: ctx.groupId,
     scopeUniteIds: ctx.scopeUniteIds ?? null,
+  };
+
+  // Email / nom de l'acteur (McpContext n'expose pas ces champs).
+  const loadActeur = async () => {
+    const row = await getDb()
+      .prepare('SELECT email, nom_affichage FROM users WHERE id = ?')
+      .get<{ email: string; nom_affichage: string | null }>(ctx.userId);
+    return { email: row?.email ?? '', name: row?.nom_affichage ?? null };
   };
 
   server.tool(
@@ -42,40 +97,129 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'create_remboursement',
-    'Crée une nouvelle demande de remboursement.',
+    [
+      "Crée une demande de remboursement comme le formulaire de l'app : lignes de dépense (ou km),",
+      'justificatifs (au moins un), signature du demandeur, feuille PDF et notification des trésoriers.',
+      "La demande appartient au compte du groupe qui porte l'email du demandeur (elle apparaît dans ses",
+      "« Mes demandes » et il reçoit les emails de suivi) ; sans compte, elle t'appartient.",
+      'Fichiers en base64 : au-delà d’environ 4 Mo par requête, dépose-les via l’app.',
+    ].join(' '),
     {
-      demandeur: z.string().describe('Nom de la personne qui demande le remboursement'),
-      montant: z.string().describe('Montant (ex: "42,50")'),
-      date_depense: z.string().describe('Date de la dépense (YYYY-MM-DD)'),
-      nature: z.string().describe('Nature de la dépense (transport, intendance, etc.)'),
+      prenom: z.string().min(1).describe('Prénom du demandeur'),
+      nom: z.string().min(1).describe('Nom du demandeur'),
+      email: z.string().email().describe('Email du demandeur'),
+      lignes: z
+        .array(
+          z.object({
+            type: z.enum(['depense', 'km']).default('depense'),
+            date: z.string().describe('Date de la dépense (YYYY-MM-DD)'),
+            nature: z.string().min(1).describe('Nature (transport, intendance, etc.)'),
+            montant: z.string().optional().describe('Montant d’une dépense (ex: "42,50")'),
+            km: z.string().optional().describe('Distance d’une ligne km (ex: "123,4")'),
+          }),
+        )
+        .min(1)
+        .describe('Lignes de dépense (au moins une)'),
+      justificatifs: z
+        .array(
+          z.object({
+            filename: z.string().min(1).describe('Nom du fichier avec extension (ex: ticket.pdf)'),
+            content_base64: z.string().min(1),
+            mime_type: z.string().optional(),
+          }),
+        )
+        .min(1)
+        .describe('Justificatifs (photo / PDF), au moins un'),
+      rib_texte: z.string().optional().describe('IBAN / RIB en texte'),
+      rib_fichier: z
+        .object({
+          filename: z.string().min(1),
+          content_base64: z.string().min(1),
+          mime_type: z.string().optional(),
+        })
+        .optional()
+        .describe('RIB en fichier'),
       unite_id: z.string().optional().describe('Unité concernée (ex: u-lj)'),
-      justificatif_status: z.enum(['oui', 'en_attente', 'non']).optional(),
-      mode_paiement_id: z.string().optional().describe('Mode de paiement souhaité'),
       notes: z.string().optional(),
     },
     async (params) => {
-      const created = await createRemboursement(rbtCtx, {
-        demandeur: params.demandeur,
-        amount_cents: parseAmount(params.montant),
-        date_depense: params.date_depense,
-        nature: params.nature,
-        unite_id: params.unite_id ?? null,
-        justificatif_status: params.justificatif_status,
-        mode_paiement_id: params.mode_paiement_id ?? null,
-        notes: params.notes ?? null,
-      });
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: JSON.stringify(
-              { ...created, montant: formatAmount(created.amount_cents) },
-              null,
-              2,
-            ),
+      const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
+      if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) return text('Action non autorisée pour ton rôle.');
+
+      let lignes: DemandeLigneInput[];
+      let justifs: Fichier[];
+      let rib: Fichier | null;
+      let uniteId: string | null;
+      try {
+        lignes = params.lignes.map(parseLigne);
+        justifs = params.justificatifs.map(toFichier);
+        rib = params.rib_fichier ? toFichier(params.rib_fichier) : null;
+        // Fichiers vérifiés avant tout INSERT : pas de demande orpheline.
+        for (const f of rib ? [...justifs, rib] : justifs) {
+          validateJustifAttachment({ filename: f.filename, size: f.content.length, mime_type: f.mime_type });
+        }
+        uniteId = resolveScopedUnite(ctx.scopeUniteIds ?? [], params.unite_id ?? null);
+      } catch (err) {
+        return text(err instanceof Error ? err.message : String(err));
+      }
+
+      const acteur = await loadActeur();
+      const owner = await resolveDemandeOwner(ctx, params.email);
+      const jusCtx = { groupId: ctx.groupId };
+
+      const created = await createDemandeRemboursement(
+        { groupId: ctx.groupId, userId: ctx.userId, email: acteur.email },
+        {
+          prenom: params.prenom.trim(),
+          nom: params.nom.trim(),
+          email: params.email.trim(),
+          rib_texte: params.rib_texte?.trim() || null,
+          unite_id: uniteId,
+          notes: params.notes?.trim() || null,
+          lignes,
+          owner,
+          clientMeta: ctx.clientMeta ?? { ip: null, userAgent: null },
+          // Comme l'app : une pièce qui échoue au stockage est loguée, la
+          // demande reste enregistrée (on la complète depuis l'édition).
+          attachPieces: async (rbtId) => {
+            for (const f of justifs) {
+              try {
+                await attachJustificatif(jusCtx, { entity_type: 'remboursement', entity_id: rbtId, ...f });
+              } catch (err) {
+                logError('remboursements', 'Attach justif échoué', err);
+              }
+            }
+            if (rib) {
+              try {
+                const j = await attachJustificatif(jusCtx, {
+                  entity_type: 'remboursement_rib',
+                  entity_id: rbtId,
+                  ...rib,
+                });
+                await getDb()
+                  .prepare('UPDATE remboursements SET rib_file_path = ?, updated_at = ? WHERE id = ?')
+                  .run(j.file_path, new Date().toISOString(), rbtId);
+              } catch (err) {
+                logError('remboursements', 'Attach RIB file échoué', err);
+              }
+            }
           },
-        ],
-      };
+        },
+      );
+
+      return text(
+        JSON.stringify(
+          {
+            ...created,
+            montant: formatAmount(created.total_cents ?? created.amount_cents),
+            proprietaire: owner.email
+              ? `compte de ${owner.email}`
+              : 'toi (aucun compte du groupe ne porte cet email)',
+          },
+          null,
+          2,
+        ),
+      );
     },
   );
 
@@ -94,23 +238,20 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
       motif: z.string().optional().describe('Motif de refus (requis si target_status = "refuse")'),
     },
     async (params) => {
-      // Résolution email/name depuis la BDD (McpContext n'expose pas ces champs)
-      const userRow = await getDb()
-        .prepare('SELECT email, nom_affichage FROM users WHERE id = ?')
-        .get<{ email: string; nom_affichage: string | null }>(ctx.userId);
+      const acteur = await loadActeur();
 
       const result = await applyRemboursementTransition(
         {
           groupId: ctx.groupId,
           role: ctx.role,
           userId: ctx.userId,
-          email: userRow?.email ?? '',
-          name: userRow?.nom_affichage ?? null,
+          email: acteur.email,
+          name: acteur.name,
           scopeUniteIds: ctx.scopeUniteIds ?? null,
         },
         params.id,
         params.target_status,
-        { motif: params.motif },
+        { motif: params.motif, clientMeta: ctx.clientMeta },
       );
 
       return {

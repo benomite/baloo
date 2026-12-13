@@ -6,6 +6,7 @@ import { getRemboursement, updateRemboursement } from './remboursements';
 import { getRembsTransitionGuard } from './remboursements-transitions';
 import { signAndRefreshRemboursementPdf } from './remboursement-signing';
 import { sendRemboursementStatusChangedEmail } from '../email/remboursement';
+import { resolveAppUrl } from '../app-url';
 import { logError } from '../log';
 import type { RemboursementStatus } from '../types';
 
@@ -24,7 +25,13 @@ export type TransitionResult =
   | { ok: true }
   | {
       ok: false;
-      reason: 'unknown_status' | 'wrong_role' | 'wrong_source' | 'not_found' | 'needs_ecriture';
+      reason:
+        | 'unknown_status'
+        | 'wrong_role'
+        | 'wrong_source'
+        | 'not_found'
+        | 'needs_ecriture'
+        | 'motif_required';
       message: string;
     };
 
@@ -74,6 +81,13 @@ export async function applyRemboursementTransition(
     };
   }
 
+  // Un refus dit toujours pourquoi (app comme MCP) : le demandeur le lit
+  // dans l'email et sur sa demande.
+  const motif = opts.motif?.trim() || undefined;
+  if (targetStatus === 'refuse' && !motif) {
+    return { ok: false, reason: 'motif_required', message: 'Motif de refus requis.' };
+  }
+
   // 2. Récupération du remboursement
   const rbt = await getRemboursement({ groupId: ctx.groupId }, id);
   if (!rbt) {
@@ -107,7 +121,7 @@ export async function applyRemboursementTransition(
     {
       status: targetStatus as RemboursementStatus,
       ...(targetStatus === 'virement_effectue' ? { date_paiement: today } : {}),
-      ...(targetStatus === 'refuse' && opts.motif ? { motif_refus: opts.motif } : {}),
+      ...(targetStatus === 'refuse' ? { motif_refus: motif } : {}),
     },
   );
 
@@ -144,8 +158,8 @@ export async function applyRemboursementTransition(
             natureDescription: rbt.nature ?? '',
             amountCents: rbt.total_cents ?? rbt.amount_cents,
             newStatus: targetStatus as 'valide_tresorier' | 'valide_rg' | 'virement_effectue' | 'termine' | 'refuse',
-            motif: opts.motif ?? rbt.motif_refus,
-            appUrl: opts.appUrl ?? 'https://localhost',
+            motif: motif ?? rbt.motif_refus,
+            appUrl: opts.appUrl ?? (await resolveAppUrl()),
           });
         }
       }
