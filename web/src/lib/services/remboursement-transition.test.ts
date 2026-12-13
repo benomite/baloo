@@ -22,12 +22,23 @@ vi.mock('../email/remboursement', () => ({
   sendRemboursementStatusChangedEmail: vi.fn(async () => {}),
 }));
 
+vi.mock('./signatures', () => ({
+  supersedeSignatures: vi.fn(async () => 2),
+}));
+
+vi.mock('./demande-notifications', () => ({
+  notifierRgAContresigner: vi.fn(async () => {}),
+  notifierRemboursementRessoumis: vi.fn(async () => {}),
+}));
+
 vi.mock('../log', () => ({
   logError: vi.fn(),
 }));
 
 import { applyRemboursementTransition } from './remboursement-transition';
 import { getRemboursement, updateRemboursement } from './remboursements';
+import { supersedeSignatures } from './signatures';
+import { notifierRemboursementRessoumis } from './demande-notifications';
 import { signAndRefreshRemboursementPdf } from './remboursement-signing';
 import { sendRemboursementStatusChangedEmail } from '../email/remboursement';
 
@@ -172,5 +183,47 @@ describe('applyRemboursementTransition', () => {
     const ctx = { ...CTX, userId: 'u-chef' }; // same as submitted_by_user_id
     await applyRemboursementTransition(ctx, 'RBT-2026-001', 'valide_tresorier');
     expect(sendRemboursementStatusChangedEmail).not.toHaveBeenCalled();
+  });
+
+  describe('resoumission après refus (#144)', () => {
+    const REFUSE = { ...FAKE_RBT, status: 'refuse', motif_refus: 'Justif illisible' };
+
+    it('le demandeur resoumet : a_traiter, signatures périmées, validateurs prévenus, motif conservé', async () => {
+      vi.mocked(getRemboursement).mockResolvedValue(REFUSE as never);
+      const ctx = { ...CTX, role: 'chef', userId: 'u-chef', email: 'chef@test.com' };
+      const r = await applyRemboursementTransition(ctx, 'RBT-2026-001', 'a_traiter');
+      expect(r).toEqual({ ok: true });
+      expect(supersedeSignatures).toHaveBeenCalledWith('remboursement', 'RBT-2026-001');
+      const patch = vi.mocked(updateRemboursement).mock.calls[0][2];
+      expect(patch).toMatchObject({ status: 'a_traiter' });
+      expect(patch).not.toHaveProperty('motif_refus');
+      expect(notifierRemboursementRessoumis).toHaveBeenCalledWith(
+        ctx,
+        expect.objectContaining({ id: 'RBT-2026-001', motif_refus: 'Justif illisible' }),
+        undefined,
+      );
+    });
+
+    it('le trésorier peut rouvrir une demande refusée', async () => {
+      vi.mocked(getRemboursement).mockResolvedValue(REFUSE as never);
+      const r = await applyRemboursementTransition(CTX, 'RBT-2026-001', 'a_traiter');
+      expect(r).toEqual({ ok: true });
+    });
+
+    it("un membre qui n'a pas déposé la demande ne peut pas la resoumettre", async () => {
+      vi.mocked(getRemboursement).mockResolvedValue(REFUSE as never);
+      const ctx = { ...CTX, role: 'chef', userId: 'u-autre' };
+      const r = await applyRemboursementTransition(ctx, 'RBT-2026-001', 'a_traiter');
+      expect(r).toMatchObject({ ok: false, reason: 'wrong_role' });
+      expect(updateRemboursement).not.toHaveBeenCalled();
+      expect(supersedeSignatures).not.toHaveBeenCalled();
+    });
+
+    it('depuis un autre statut que refuse : wrong_source, rien n’est touché', async () => {
+      const ctx = { ...CTX, role: 'chef', userId: 'u-chef' };
+      const r = await applyRemboursementTransition(ctx, 'RBT-2026-001', 'a_traiter');
+      expect(r).toMatchObject({ ok: false, reason: 'wrong_source' });
+      expect(supersedeSignatures).not.toHaveBeenCalled();
+    });
   });
 });

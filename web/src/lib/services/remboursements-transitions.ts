@@ -10,6 +10,13 @@ export interface TransitionGuard {
   allowedRoles: string[];
 }
 
+/**
+ * Pseudo-rôle du compte qui a déposé la demande (#144). Ce n'est pas un rôle
+ * du groupe : l'appelant le calcule (`submitted_by_user_id === userId`) et le
+ * passe à la place du rôle réel quand ce dernier n'est ni trésorier ni RG.
+ */
+export const ROLE_DEMANDEUR = 'demandeur';
+
 export const REMBOURSEMENTS_TRANSITIONS: Record<string, TransitionGuard> = {
   valide_tresorier: { from: ['a_traiter'], allowedRoles: ['tresorier'] },
   valide_rg: { from: ['valide_tresorier'], allowedRoles: ['RG'] },
@@ -19,6 +26,9 @@ export const REMBOURSEMENTS_TRANSITIONS: Record<string, TransitionGuard> = {
   // dans le bloc Signatures de la fiche.
   virement_effectue: { from: ['valide_tresorier', 'valide_rg'], allowedRoles: ['tresorier', 'RG'] },
   termine: { from: ['virement_effectue'], allowedRoles: ['tresorier', 'RG'] },
+  // #144 : une demande refusée est corrigée puis resoumise par celui qui l'a
+  // faite (ou par le trésorier / RG) ; elle repart au début de la validation.
+  a_traiter: { from: ['refuse'], allowedRoles: ['tresorier', 'RG', ROLE_DEMANDEUR] },
   refuse: {
     // A1 : refus possible tant que la demande n'est pas validée RG — donc
     // seulement pendant qu'elle attend une validation (trésorier ou RG).
