@@ -67,7 +67,7 @@ export async function sendRemboursementStatusChangedEmail(
 ): Promise<void> {
   const greeting = params.invitedName ? `Bonjour ${params.invitedName},` : 'Bonjour,';
   const statusH = STATUS_HUMAN[params.newStatus];
-  const url = `${params.appUrl.replace(/\/$/, '')}/moi`;
+  const url = `${params.appUrl.replace(/\/$/, '')}/remboursements/${params.rbtId}`;
 
   const lines = [
     greeting,

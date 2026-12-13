@@ -1,4 +1,5 @@
 import { headers } from 'next/headers';
+import { resolveAppUrl } from '../../app-url';
 import { getDb } from '../../db';
 import { parseAmount } from '../../format';
 import { parseDistanceToDixiemes, computeKmAmountCents } from '../../services/km';
@@ -48,14 +49,7 @@ export async function runFormAction(
   }
 }
 
-export async function deriveAppUrl(): Promise<string> {
-  const explicit = process.env.AUTH_URL || process.env.NEXTAUTH_URL;
-  if (explicit) return explicit;
-  const h = await headers();
-  const host = h.get('x-forwarded-host') || h.get('host');
-  const proto = h.get('x-forwarded-proto') || 'https';
-  return host ? `${proto}://${host}` : 'https://localhost';
-}
+export const deriveAppUrl = resolveAppUrl;
 
 // Emails des TRÉSORIERS actifs du groupe donné — destinataires des
 // notifications « générales » (nouveau dépôt de justif, nouveau

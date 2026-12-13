@@ -1,21 +1,14 @@
 'use server';
 
 import { redirect } from 'next/navigation';
-import { headers } from 'next/headers';
+import { resolveAppUrl } from '../app-url';
 import { getCurrentContext } from '../context';
 import { getDb } from '../db';
 import { sendRelanceJustifEmail } from '../email/relance';
 
 const ADMIN_ROLES = ['tresorier', 'RG'] as const;
 
-async function deriveAppUrl(): Promise<string> {
-  const explicit = process.env.AUTH_URL || process.env.NEXTAUTH_URL;
-  if (explicit) return explicit;
-  const h = await headers();
-  const host = h.get('x-forwarded-host') || h.get('host');
-  const proto = h.get('x-forwarded-proto') || 'https';
-  return host ? `${proto}://${host}` : 'https://localhost';
-}
+const deriveAppUrl = resolveAppUrl;
 
 interface EcritureRow {
   id: string;
