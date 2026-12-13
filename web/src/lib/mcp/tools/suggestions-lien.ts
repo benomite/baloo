@@ -6,6 +6,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, paginate, listResult, lastSuccessfulSyncAt } from '../paging';
 import { ADMIN_ROLES, COMPTA_ROLES } from '@/lib/auth/access';
 import { listLinkSuggestions } from '@/lib/queries/sync-arbitrage';
 import { confirmLink, rejectLink, type ArbitrageResult } from '@/lib/services/ecritures-arbitrage';
@@ -26,13 +27,18 @@ export function registerSuggestionsLienTools(server: McpServer, ctx: McpContext)
   server.tool(
     'list_suggestions_lien',
     "Liste les suggestions de lien « à confirmer » créées par sync_run : un brouillon Baloo qui correspond de façon AMBIGUË à une ligne Comptaweb (id de suggestion, brouillon, ligne CW). À arbitrer avec resolve_suggestion_lien.",
-    {},
-    async () => {
+    { ...PAGING_SHAPE },
+    async ({ limit, offset }) => {
       if (!(COMPTA_ROLES as readonly string[]).includes(ctx.role)) {
         return text('Accès refusé : réservé aux rôles compta (trésorier, RG, chef).', true);
       }
       const suggestions = await listLinkSuggestions(ctx.groupId);
-      return text(JSON.stringify({ count: suggestions.length, suggestions }, null, 2));
+      return listResult(
+        paginate(suggestions, { limit, offset }, {
+          source: 'comptaweb_copy',
+          lastSyncAt: await lastSuccessfulSyncAt(ctx.groupId),
+        }),
+      );
     },
   );
 

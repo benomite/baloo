@@ -26,7 +26,7 @@ describe('suggestions de lien MCP', () => {
     listMock.mockResolvedValue([{ id: 'CWLINK-1' }]);
     const r = parseToolResult(await tresorier.list_suggestions_lien.handler({}));
     expect(listMock).toHaveBeenCalledWith('g-1');
-    expect(r).toEqual({ count: 1, suggestions: [{ id: 'CWLINK-1' }] });
+    expect(r).toMatchObject({ total: 1, items: [{ id: 'CWLINK-1' }], has_more: false, source: 'comptaweb_copy' });
   });
 
   it('confirme via le service partagé', async () => {

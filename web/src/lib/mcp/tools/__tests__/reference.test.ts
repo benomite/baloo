@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseEnvelope, parseItems } from './test-helpers';
 import { registerReferenceTools } from '../reference';
 
 vi.mock('@/lib/services/reference', () => ({
@@ -24,23 +24,29 @@ describe('reference tools (Vague 1)', () => {
 
   it('list_categories retourne un JSON parsable', async () => {
     const r = await tools.list_categories.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string }>;
+    const parsed = parseItems<{ id: string }>(r);
     expect(parsed[0].id).toBe('cat-1');
   });
 
   it('list_unites retourne un JSON parsable', async () => {
     const r = await tools.list_unites.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string }>;
+    const parsed = parseItems<{ id: string }>(r);
     expect(parsed[0].id).toBe('u-1');
   });
 
   it('list_modes_paiement retourne un JSON parsable', async () => {
     const r = await tools.list_modes_paiement.handler({});
-    expect(parseToolResult(r)).toEqual([{ id: 'mp-1', name: 'CB' }]);
+    expect(parseItems(r)).toEqual([{ id: 'mp-1', name: 'CB' }]);
   });
 
   it('list_activites retourne un JSON parsable', async () => {
     const r = await tools.list_activites.handler({});
-    expect(parseToolResult(r)).toEqual([{ id: 'act-1', name: 'Camp' }]);
+    expect(parseItems(r)).toEqual([{ id: 'act-1', name: 'Camp' }]);
+  });
+
+  it('les référentiels copiés de Comptaweb disent quand ils ont été synchronisés', async () => {
+    const env = parseEnvelope(await tools.list_unites.handler({}));
+    expect(env.source).toBe('comptaweb_copy');
+    expect(env).toHaveProperty('last_sync_at');
   });
 });

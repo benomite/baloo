@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerChequesTools } from '../cheques';
 
 const FAKE = {
@@ -33,7 +33,7 @@ describe('cheques tools (Vague 3)', () => {
 
   it('list_depots_cheques parse detail_cheques JSON', async () => {
     const r = await tools.list_depots_cheques.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string; total: string; detail_cheques: unknown[] }>;
+    const parsed = parseItems<{ id: string; total: string; detail_cheques: unknown[] }>(r);
     expect(parsed[0].id).toBe('DCH-2026-001');
     expect(parsed[0].total).toMatch(/125,00/);
     expect(parsed[0].detail_cheques).toHaveLength(2);

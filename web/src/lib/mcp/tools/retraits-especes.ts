@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, FETCH_ALL, paginate, listResult } from '../paging';
 import {
   createRetraitEspecesAvecMouvement,
   attachRetraitEspecesToEcriture,
@@ -19,10 +20,10 @@ export function registerRetraitsEspecesTools(server: McpServer, ctx: McpContext)
   server.tool(
     'list_retraits_especes',
     "Liste les retraits d'espèces (banque → caisse) pas encore rapprochés d'une écriture banque.",
-    { limit: z.number().int().min(1).max(500).default(50) },
-    async (params) => {
-      const rows = await listRetraitsEspecesEnAttente(caisseCtx, params);
-      return json(rows.map((m) => ({ ...m, montant: formatAmount(m.amount_cents) })));
+    { ...PAGING_SHAPE },
+    async ({ limit, offset }) => {
+      const rows = await listRetraitsEspecesEnAttente(caisseCtx, { limit: FETCH_ALL });
+      return listResult(paginate(rows.map((m) => ({ ...m, montant: formatAmount(m.amount_cents) })), { limit, offset }));
     },
   );
 

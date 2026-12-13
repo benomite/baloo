@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerPersonneTools } from '../personnes';
 
 const FAKE_PERSONNE = {
@@ -39,7 +39,7 @@ describe('personnes tools (Vague 1)', () => {
 
   it('list_personnes retourne un JSON parsable', async () => {
     const r = await tools.list_personnes.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string }>;
+    const parsed = parseItems<{ id: string }>(r);
     expect(parsed[0].id).toBe('per-jean-dupont');
   });
 
