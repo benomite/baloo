@@ -394,7 +394,7 @@ describe('après fusion : une seule ligne dans le journal et les totaux', () => 
   });
 
   it('en lot, une écriture Comptaweb est ignorée en entier : justif_attendu non appliqué, avec la bonne raison', async () => {
-    await insert({ id: 'ECR-M', amount: 1000, status: 'mirror', cwId: 888 });
+    await insert({ id: 'ECR-M', amount: 1000, status: 'mirror', cwId: 888, ligne: 900 });
     const batch = await batchUpdateEcritures(ctx, ['ECR-1', 'ECR-M'], { justif_attendu: 0 });
     const m = batch.entries?.find((e) => e.id === 'ECR-M');
     expect(m?.applied).toEqual([]);
