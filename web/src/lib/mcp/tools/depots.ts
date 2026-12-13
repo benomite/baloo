@@ -49,7 +49,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_depot',
-    'Modifie un dépôt « à traiter » (titre, description, imputation, montant…). Trésorier / RG : tout dépôt ; autres rôles : leurs propres dépôts. Ne touche ni au statut ni aux liens.',
+    'Modifie un dépôt « à traiter » (titre, description, imputation, montant…). Trésorier / RG : tout dépôt ; autres rôles : leurs propres dépôts, sans l’imputation (réservée trésorier / RG). Seuls les champs fournis changent (null = effacer). Ne touche ni au statut ni aux liens.',
     {
       depot_id: z.string(),
       titre: z.string().describe('Titre (obligatoire)'),
@@ -65,31 +65,48 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
       if (!isAdmin && !SUBMIT_ROLES.includes(ctx.role)) return refus('Rôle non autorisé.');
       const titre = params.titre?.trim() ?? '';
       if (!params.depot_id || !titre) return refus('Titre obligatoire.');
-      if (!isAdmin) {
-        const existing = await getDepot({ groupId: ctx.groupId }, params.depot_id);
-        if (!existing || !canEditDepot(existing, { userId: ctx.userId, isAdmin })) {
-          return refus('Dépôt introuvable ou non modifiable.');
+      const existing = await getDepot({ groupId: ctx.groupId }, params.depot_id);
+      if (!existing || (!isAdmin && !canEditDepot(existing, { userId: ctx.userId, isAdmin }))) {
+        return refus('Dépôt introuvable ou non modifiable.');
+      }
+      // Mise à jour partielle : un paramètre omis garde la valeur en base ;
+      // `null` (ou chaîne vide) efface le champ.
+      let amount_cents: number | null = existing.amount_cents;
+      if (params.montant !== undefined) {
+        amount_cents = null;
+        const amountRaw = params.montant?.trim();
+        if (amountRaw) {
+          try {
+            amount_cents = parseAmount(amountRaw);
+          } catch {
+            return refus(`Montant invalide : "${amountRaw}". Utilise le format 12,50.`);
+          }
         }
       }
-      let amount_cents: number | null = null;
-      const amountRaw = params.montant?.trim();
-      if (amountRaw) {
-        try {
-          amount_cents = parseAmount(amountRaw);
-        } catch {
-          return refus(`Montant invalide : "${amountRaw}". Utilise le format 12,50.`);
-        }
-      }
+      const pick = <T,>(given: T | undefined, current: T): T => (given === undefined ? current : given);
+      // Imputation : admin uniquement (#80), comme l'action de l'app ; un
+      // non-admin garde toujours les valeurs en base.
+      const imputation = isAdmin
+        ? {
+            category_id: pick(params.category_id, existing.category_id) || null,
+            unite_id: pick(params.unite_id, existing.unite_id) || null,
+            carte_id: pick(params.carte_id, existing.carte_id) || null,
+            activite_id: pick(params.activite_id, existing.activite_id) || null,
+          }
+        : {
+            category_id: existing.category_id,
+            unite_id: existing.unite_id,
+            carte_id: existing.carte_id,
+            activite_id: existing.activite_id,
+          };
       try {
         const depot = await updateDepot({ groupId: ctx.groupId }, params.depot_id, {
           titre,
-          description: params.description?.trim() || null,
-          category_id: params.category_id || null,
-          unite_id: params.unite_id || null,
+          description:
+            params.description === undefined ? existing.description : params.description?.trim() || null,
+          ...imputation,
           amount_cents,
-          date_estimee: params.date_estimee || null,
-          carte_id: params.carte_id || null,
-          activite_id: params.activite_id || null,
+          date_estimee: pick(params.date_estimee, existing.date_estimee) || null,
         });
         return json({ ok: true, depot });
       } catch (err) {

@@ -19,6 +19,11 @@ export function registerClotureTools(server: McpServer, ctx: McpContext) {
         .describe('Mois au format YYYY-MM. Par défaut : le mois précédent, comme la page.'),
     },
     async ({ mois }) => {
+      // Comme `requireAdmin` sur la page /cloture.
+      if (ctx.role !== 'tresorier' && ctx.role !== 'RG') {
+        const refus = { ok: false, error: 'Action réservée aux trésoriers / RG.' };
+        return { content: [{ type: 'text' as const, text: JSON.stringify(refus) }] };
+      }
       const def = previousMonth();
       const [y, m] = mois ? mois.split('-').map(Number) : [def.year, def.month];
       const report = await computeClotureReport(ctx.groupId, y, m);
