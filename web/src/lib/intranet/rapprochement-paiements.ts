@@ -82,6 +82,9 @@ const RE_VIREMENT = /(\bvir\b|virement|\bvir\.)/i;
 const RE_CARTE_TERMINAL = /(sumup|\btpe\b|terminal|remise cb|\bcb\b|carte)/i;
 const RE_EN_LIGNE = /(helloasso|payline|stripe|paypal|en ligne|internet|\bweb\b)/i;
 
+const estVirementNu = (libelle: string) =>
+  RE_VIREMENT.test(libelle) && !RE_EN_LIGNE.test(libelle) && !RE_CARTE_TERMINAL.test(libelle);
+
 const jours = (iso: string) => {
   const [y, m, d] = iso.split('-').map(Number);
   return Math.round(Date.UTC(y, m - 1, d) / 86_400_000);
@@ -176,7 +179,7 @@ function rapprocherVirements(
   // Seuls les crédits dont le libellé dit « virement » comptent comme reçus non déclarés :
   // les autres recettes (chèques, subventions…) n'ont pas à figurer à l'Intranet.
   const nonDeclares: ElementBaloo[] = credits
-    .filter((c) => !utilises.has(c.id) && RE_VIREMENT.test(c.libelle) && dansPeriode(c.date, du, au))
+    .filter((c) => !utilises.has(c.id) && estVirementNu(c.libelle) && dansPeriode(c.date, du, au))
     .map((c) => ({ source: 'ligne_bancaire', id: c.id, date: c.date, montant_centimes: c.montant_centimes, libelle: c.libelle }));
   return { rapproches, intranet_sans_argent: sansArgent, baloo_non_declare: nonDeclares };
 }
@@ -267,7 +270,7 @@ export function rapprocherPaiementsFamilles(
     };
   }
   if (!par_type.virement && (!type || type === 'virement')) {
-    const nd = baloo.credits_bancaires.filter((c) => RE_VIREMENT.test(c.libelle) && dansPeriode(c.date, du, au));
+    const nd = baloo.credits_bancaires.filter((c) => estVirementNu(c.libelle) && dansPeriode(c.date, du, au));
     if (nd.length) {
       par_type.virement = {
         mode: 'virements',

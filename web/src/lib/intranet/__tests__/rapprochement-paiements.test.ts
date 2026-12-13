@@ -72,6 +72,17 @@ describe('rapprocherPaiementsFamilles', () => {
     expect(t.baloo_non_declare.map((x) => x.id)).toEqual(['E2']); // la subvention n'est pas un virement famille
   });
 
+  it('un crédit « VIR HELLOASSO » ou carte n’est pas un virement non déclaré', () => {
+    const credits = [
+      { id: 'H1', date: '2026-09-12', montant_centimes: 1000, libelle: 'VIR HELLOASSO' },
+      { id: 'S1', date: '2026-09-12', montant_centimes: 2000, libelle: 'VIR SUMUP' },
+    ];
+    const avec = run([p('A', 500, '2026-09-10', 'virement')], { credits_bancaires: credits });
+    expect(avec.par_type.virement.baloo_non_declare).toEqual([]);
+    const sans = run([], { credits_bancaires: credits });
+    expect(sans.par_type.virement).toBeUndefined();
+  });
+
   it('un dépôt Baloo sans paiement Intranet est « reçu non déclaré » ; hors période ignoré', () => {
     const r = run([], {
       depots_cheques: [
