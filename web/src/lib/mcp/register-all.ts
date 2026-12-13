@@ -28,6 +28,7 @@ import { registerSuggestionsLienTools } from './tools/suggestions-lien';
 import { registerCampsTools } from './tools/camps';
 import { registerRepartitionsTools } from './tools/repartitions';
 import { registerAnneeTools } from './tools/annee';
+import { registerClotureTools } from './tools/cloture';
 import { registerEcrituresCycleVieTools } from './tools/ecritures-cycle-vie';
 import { registerRelanceTools } from './tools/relances';
 
@@ -128,6 +129,9 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
 
   // Lot 4 — Vue Année (2 tools, lecture seule)
   registerAnneeTools(server, ctx);
+
+  // #89 — contrôle de clôture mensuelle (cloture_mois, lecture seule)
+  registerClotureTools(server, ctx);
 
   // #88 — relance « justificatif manquant » (parité app ↔ MCP, 1 tool)
   registerRelanceTools(server, ctx);
