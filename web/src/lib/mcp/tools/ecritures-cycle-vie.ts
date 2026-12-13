@@ -43,7 +43,7 @@ export function registerEcrituresCycleVieTools(server: McpServer, ctx: McpContex
   const REFUS_ROLE = 'Accès refusé : réservé aux rôles compta (trésorier, RG, chef).';
   server.tool(
     'supprimer_brouillon',
-    "Supprime DÉFINITIVEMENT un brouillon local (status 'draft', jamais envoyé à Comptaweb). Seule exception à la règle « jamais de DELETE » : refusé pour toute écriture qui n'est pas un brouillon (pending_cw, pending_sync, mirror, divergent…) et pour un brouillon qui porte un justificatif, un dépôt ou un remboursement. Même garde-fous que le bouton de l'app.",
+    "Supprime DÉFINITIVEMENT un brouillon local (status 'draft', jamais envoyé à Comptaweb). Seule exception à la règle « jamais de DELETE » : refusé pour toute écriture qui n'est pas un brouillon (pending_cw, pending_sync, mirror, divergent…) et pour un brouillon qui porte un justificatif, un dépôt ou un remboursement. Même garde-fous que le bouton de l'app. Réservé aux rôles compta (trésorier, RG, chef). Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie { ok: true, supprime: <id> } ; erreur (isError) avec le motif du refus.",
     { ecriture_id: z.string().describe('ID du brouillon (ex: ECR-2026-123).') },
     async ({ ecriture_id }) => {
       if (interdit) return refus(REFUS_ROLE);
@@ -66,7 +66,7 @@ export function registerEcrituresCycleVieTools(server: McpServer, ctx: McpContex
 
   server.tool(
     'restaurer_ecriture_en_brouillon',
-    "Restaure en brouillon local une écriture supprimée dans Comptaweb (status 'supprimee_cw') ou à tort remplacée par ses ventilations ('agrege_remplace') : elle redevient 'draft' et perd son lien Comptaweb. Refusé pour tout autre statut.",
+    "Restaure en brouillon local une écriture supprimée dans Comptaweb (status 'supprimee_cw') ou à tort remplacée par ses ventilations ('agrege_remplace') : elle redevient 'draft' et perd son lien Comptaweb. Refusé pour tout autre statut. Réservé aux rôles compta. Écrit dans Baloo uniquement (aucun appel Comptaweb) ; l'écriture n'est PAS recréée dans Comptaweb, il faut ensuite push_brouillon_comptaweb. Renvoie { ok: true, id, status: 'draft' } ; erreur (isError) avec le motif du refus.",
     { ecriture_id: z.string() },
     async ({ ecriture_id }) => {
       if (interdit) return refus(REFUS_ROLE);
@@ -78,7 +78,7 @@ export function registerEcrituresCycleVieTools(server: McpServer, ctx: McpContex
 
   server.tool(
     'purger_ecritures_supprimees_cw',
-    "Purge les écritures supprimées dans Comptaweb (status 'supprimee_cw'). Sans ecriture_id : toutes celles du groupe ; celles qui portent une pièce (justificatif, dépôt, remboursement, avance) sont IGNORÉES, jamais supprimées (réponse : deleted / skipped). Avec ecriture_id : une seule, refusée si elle n'est pas supprimée CW ou si une pièce est attachée.",
+    "Purge les écritures supprimées dans Comptaweb (status 'supprimee_cw'). Sans ecriture_id : toutes celles du groupe ; celles qui portent une pièce (justificatif, dépôt, remboursement, avance) sont IGNORÉES, jamais supprimées (réponse : deleted / skipped). Avec ecriture_id : une seule, refusée si elle n'est pas supprimée CW ou si une pièce est attachée. SUPPRESSION DÉFINITIVE dans la base Baloo (irréversible) ; ne touche pas Comptaweb et n'appelle pas Comptaweb. Réservé aux rôles compta. Renvoie { ok: true, deleted, skipped } ; erreur (isError) pour une écriture précise refusée.",
     {
       ecriture_id: z.string().optional().describe('Une écriture précise ; omis = toutes les supprimées CW du groupe.'),
     },
@@ -96,7 +96,7 @@ export function registerEcrituresCycleVieTools(server: McpServer, ctx: McpContex
 
   server.tool(
     'resync_ecriture',
-    "Re-synchronise UNE écriture depuis Comptaweb (comme le bouton « Resynchroniser » de l'app) : relit sa page détail CW et réaligne activité, unité, catégorie et ventilations du miroir local, sans lancer un cycle complet. Refusé si l'écriture n'est pas reliée à Comptaweb.",
+    "Re-synchronise UNE écriture depuis Comptaweb (comme le bouton « Resynchroniser » de l'app) : relit sa page détail CW et réaligne activité, unité, catégorie et ventilations du miroir local, sans lancer un cycle complet. Refusé si l'écriture n'est pas reliée à Comptaweb. APPELLE Comptaweb en direct (login + lecture de la page de l'écriture) et écrit dans Baloo ; n'écrit rien dans Comptaweb. Réservé aux rôles compta. Renvoie le résultat de la resynchronisation (JSON) ; erreur (isError) si l'écriture est introuvable ou non reliée.",
     { ecriture_id: z.string() },
     async ({ ecriture_id }) => {
       if (interdit) return refus(REFUS_ROLE);

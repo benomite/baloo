@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError, toolError } from '../errors';
-import { PAGING_SHAPE, paginate, listResult } from '../paging';
+import { PAGING_SHAPE, paginate, listResult, docListe } from '../paging';
 import {
   listRepartitions,
   createRepartition,
@@ -17,7 +17,7 @@ export function registerRepartitionsTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'list_repartitions',
-    "Liste les répartitions budgétaires entre unités (transferts de budget d'une unité vers une autre, ou du groupe vers une unité).",
+    `Liste les répartitions budgétaires entre unités (transferts de budget d'une unité vers une autre, ou du groupe vers une unité) : id, date, saison, unité source / cible (null = le groupe), libellé, montant_cents + \`montant\`, notes. Filtre saison (ex: '2025-2026'). Planification Baloo, distincte des écritures comptables. ${docListe()}`,
     {
       saison: z.string().regex(/^\d{4}-\d{4}$/).optional().describe("Filtre par saison (ex: '2025-2026')."),
       ...PAGING_SHAPE,
@@ -34,7 +34,7 @@ export function registerRepartitionsTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'create_repartition',
-    "Crée une répartition budgétaire : transfert d'un montant depuis une unité source (ou le groupe) vers une unité cible (ou le groupe). Source et cible ne peuvent pas être identiques.",
+    "Crée une répartition budgétaire : transfert d'un montant depuis une unité source (ou le groupe) vers une unité cible (ou le groupe). Source et cible ne peuvent pas être identiques. Écrit dans Baloo uniquement (aucune écriture comptable, aucun appel Comptaweb). Renvoie la répartition créée en JSON (avec `montant`) ; erreur (isError) si elle est invalide (source = cible, montant ≤ 0).",
     {
       date_repartition: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Date de la répartition (YYYY-MM-DD).'),
       saison: z.string().regex(/^\d{4}-\d{4}$/).describe("Saison budgétaire (ex: '2025-2026')."),
@@ -75,7 +75,7 @@ export function registerRepartitionsTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_repartition',
-    "Modifie une répartition existante (date, saison, montant, libellé, notes). Pour changer la source ou la cible, supprimer et recréer.",
+    "Modifie une répartition existante (date, saison, montant, libellé, notes). Pour changer la source ou la cible, supprimer et recréer. Seuls les champs fournis changent. Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie la répartition mise à jour en JSON (avec `montant`) ; erreur si l'id est inconnu (cf. list_repartitions) ou si la modification est invalide.",
     {
       id: z.string().describe("ID de la répartition à modifier."),
       date_repartition: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -116,7 +116,7 @@ export function registerRepartitionsTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'delete_repartition',
-    "Supprime une répartition budgétaire. Les répartitions sont des données de planification (pas des écritures comptables) — la suppression est autorisée.",
+    "Supprime une répartition budgétaire. Les répartitions sont des données de planification (pas des écritures comptables) — la suppression est autorisée et DÉFINITIVE (irréversible, aucun appel Comptaweb). Renvoie un texte de confirmation ; erreur si l'id est inconnu (cf. list_repartitions).",
     {
       id: z.string().describe("ID de la répartition à supprimer."),
     },

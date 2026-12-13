@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
-import { PAGING_SHAPE, FETCH_ALL, paginate, listResult } from '../paging';
+import { PAGING_SHAPE, FETCH_ALL, paginate, listResult, docListe } from '../paging';
 import {
   listDepotsEspeces,
   attachDepotEspecesToEcriture,
@@ -12,7 +12,7 @@ import { formatAmount, parseAmount } from '@/lib/format';
 export function registerDepotsEspecesTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'list_depots_especes',
-    "Liste les dépôts d'espèces (caisse → banque) avec statut de rapprochement.",
+    `Liste les dépôts d'espèces (caisse → banque) : date, total (amount_cents + \`total\` formaté), ecriture_id de l'écriture banque liée et \`rapproche\` (true si liée), notes. pending_only=true : seulement les dépôts non rapprochés. ${docListe()}`,
     {
       pending_only: z.boolean().optional().describe('Si true, ne retourne que les dépôts non rapprochés'),
       ...PAGING_SHAPE,
@@ -30,7 +30,7 @@ export function registerDepotsEspecesTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'create_depot_especes',
-    "Enregistre un dépôt d'espèces de la caisse vers le compte banque (crée le dépôt et le mouvement caisse négatif lié).",
+    "Enregistre un dépôt d'espèces de la caisse vers le compte banque (crée le dépôt et le mouvement caisse négatif lié) dans Baloo ; aucun appel Comptaweb. Renvoie { depot, mouvement } (montants formatés).",
     {
       date_depot: z.string().describe('Date du dépôt (YYYY-MM-DD)'),
       montant: z.string().describe('Montant total déposé (ex: "250,00")'),
@@ -80,7 +80,7 @@ export function registerDepotsEspecesTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'rapprocher_depot_especes',
-    "Lie un dépôt d'espèces à l'écriture banque correspondante (versement espèces sur compte courant). Marque les mouvements caisse liés comme 'rapproche'.",
+    "Lie un dépôt d'espèces à l'écriture banque correspondante (versement espèces sur compte courant). Marque les mouvements caisse liés comme 'rapproche'. Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie le dépôt mis à jour en JSON (avec `total`).",
     {
       depot_id: z.string().describe('ID du dépôt espèces (DES-XXX)'),
       ecriture_id: z

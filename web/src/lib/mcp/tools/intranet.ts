@@ -12,7 +12,7 @@ import { chargerDonneesBaloo } from '@/lib/services/paiements-familles-baloo';
 export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
   server.tool(
     'intranet_connexion',
-    "Se connecte à l'Intranet SGDF (même compte que Comptaweb) et dit si la session fonctionne (groupe, utilisateur). Lecture seule : ne lit aucune donnée métier et n'écrit rien, ni dans l'Intranet ni dans la base. La session est réutilisée jusqu'à expiration.",
+    "Se connecte à l'Intranet SGDF (même compte que Comptaweb) et dit si la session fonctionne (groupe, utilisateur). Lecture seule : ne lit aucune donnée métier et n'écrit rien, ni dans l'Intranet ni dans la base. La session est réutilisée jusqu'à expiration. Appel en direct à chaque fois. Renvoie { connecte: true, … } ou, en erreur (isError), { connecte: false, erreur }.",
     {},
     async () => {
       try {
@@ -32,7 +32,7 @@ export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
 
   server.tool(
     'intranet_reste_a_encaisser',
-    "Reste à encaisser par famille pour une saison, lu sur la page « Synthèse des journaux de famille » (Intranet SGDF, Comptabilité) avec « masquer les familles au solde nul » coché. La saison correspond à l'option de la liste déroulante de saison de la page (ex. « 2025-2026 »). Renvoie, par famille, le solde en centimes (statut « du », ou « credit » si la famille est créditrice) et le total dû en centimes (crédits non déduits). Lecture seule : n'écrit rien dans l'Intranet et ne stocke rien dans Baloo.",
+    "Reste à encaisser par famille pour une saison, lu sur la page « Synthèse des journaux de famille » (Intranet SGDF, Comptabilité) avec « masquer les familles au solde nul » coché. La saison correspond à l'option de la liste déroulante de saison de la page (ex. « 2025-2026 »). Renvoie, par famille, le solde en centimes (statut « du », ou « credit » si la famille est créditrice) et le total dû en centimes (crédits non déduits). Lecture seule : n'écrit rien dans l'Intranet et ne stocke rien dans Baloo. Lu EN DIRECT dans l'Intranet à chaque appel (lent, pas de cache) ; non paginé ; aucun appel Comptaweb. En erreur (isError) : { erreur }.",
     { saison: z.string().min(1).describe('Saison telle qu’affichée par l’Intranet, ex. "2025-2026"') },
     async ({ saison }) => {
       try {
@@ -47,7 +47,7 @@ export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
 
   server.tool(
     'intranet_paiements_familles',
-    "Lit dans l'Intranet SGDF (Comptabilité > Extraction des paiements, export détaillé) les paiements des familles sur une période, avec les totaux par type. Chaque ligne : date, famille, montant en centimes, type, référence. Types : cheque, ancv, especes, cb_terminal, paiement_en_ligne, ajustement, virement. Lecture seule : n'écrit rien dans l'Intranet, ne stocke rien dans Baloo ; aucune donnée sur les enfants (nom, naissance, adresse, e-mail).",
+    "Lit dans l'Intranet SGDF (Comptabilité > Extraction des paiements, export détaillé) les paiements des familles sur une période, avec les totaux par type. Chaque ligne : date, famille, montant en centimes, type, référence. Types : cheque, ancv, especes, cb_terminal, paiement_en_ligne, ajustement, virement. Lecture seule : n'écrit rien dans l'Intranet, ne stocke rien dans Baloo ; aucune donnée sur les enfants (nom, naissance, adresse, e-mail). Lu EN DIRECT dans l'Intranet à chaque appel (lent, pas de cache) ; non paginé (toutes les lignes de la période) ; aucun appel Comptaweb. En erreur (isError) : { erreur }.",
     {
       start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Début de période (AAAA-MM-JJ)'),
       end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Fin de période (AAAA-MM-JJ)'),
@@ -66,7 +66,7 @@ export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
 
   server.tool(
     'rapprocher_paiements_familles',
-    "Rapproche les paiements des familles lus dans l'Intranet (comme `intranet_paiements_familles`) avec ce que Baloo connaît : dépôts de chèques et de chèques-vacances ANCV (somme des paiements d'une remise = montant du dépôt, par numéro de remise si l'export en donne un, sinon par date et montant), dépôts d'espèces, virements reçus (un par un, ligne bancaire de même montant, à ±7 jours). Cartes et paiements en ligne : totaux, comparés aux crédits bancaires dont le libellé est reconnu, sinon « non rapprochable ici ». Par type : éléments rapprochés, paiements déclarés à l'Intranet sans argent trouvé dans Baloo, et argent reçu dans Baloo non déclaré à l'Intranet, avec totaux. Sortie : famille, montant en centimes, date, type. Lecture seule : n'écrit rien dans l'Intranet ni dans Comptaweb, ne stocke rien de l'Intranet.",
+    "Rapproche les paiements des familles lus dans l'Intranet (comme `intranet_paiements_familles`) avec ce que Baloo connaît : dépôts de chèques et de chèques-vacances ANCV (somme des paiements d'une remise = montant du dépôt, par numéro de remise si l'export en donne un, sinon par date et montant), dépôts d'espèces, virements reçus (un par un, ligne bancaire de même montant, à ±7 jours). Cartes et paiements en ligne : totaux, comparés aux crédits bancaires dont le libellé est reconnu, sinon « non rapprochable ici ». Par type : éléments rapprochés, paiements déclarés à l'Intranet sans argent trouvé dans Baloo, et argent reçu dans Baloo non déclaré à l'Intranet, avec totaux. Sortie : famille, montant en centimes, date, type. Lecture seule : n'écrit rien dans l'Intranet ni dans Comptaweb, ne stocke rien de l'Intranet. Les paiements sont lus EN DIRECT dans l'Intranet à chaque appel (lent) ; côté Baloo, dépôts et lignes bancaires sont lus dans la base locale (lignes bancaires = copie Comptaweb du dernier sync_run) — aucun appel Comptaweb. Non paginé. En erreur (isError) : { erreur }.",
     {
       start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Début de période (AAAA-MM-JJ)'),
       end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Fin de période (AAAA-MM-JJ)'),

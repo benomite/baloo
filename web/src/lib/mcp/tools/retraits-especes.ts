@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
-import { PAGING_SHAPE, FETCH_ALL, paginate, listResult } from '../paging';
+import { PAGING_SHAPE, FETCH_ALL, paginate, listResult, docListe } from '../paging';
 import {
   createRetraitEspecesAvecMouvement,
   attachRetraitEspecesToEcriture,
@@ -19,7 +19,7 @@ export function registerRetraitsEspecesTools(server: McpServer, ctx: McpContext)
 
   server.tool(
     'list_retraits_especes',
-    "Liste les retraits d'espèces (banque → caisse) pas encore rapprochés d'une écriture banque.",
+    `Liste les retraits d'espèces (banque → caisse) pas encore rapprochés d'une écriture banque (seulement ceux-là, pas de filtre) : chaque item est le mouvement de caisse de type retrait (id CAI-…, date, description, amount_cents + \`montant\`). ${docListe()}`,
     { ...PAGING_SHAPE },
     async ({ limit, offset }) => {
       const rows = await listRetraitsEspecesEnAttente(caisseCtx, { limit: FETCH_ALL });
@@ -29,7 +29,7 @@ export function registerRetraitsEspecesTools(server: McpServer, ctx: McpContext)
 
   server.tool(
     'create_retrait_especes',
-    "Enregistre un retrait d'espèces du compte banque vers la caisse (mouvement caisse positif). Avec `ecriture_id`, le retrait est créé déjà lié au brouillon bancaire « Transfert interne — retrait d'espèces ».",
+    "Enregistre un retrait d'espèces du compte banque vers la caisse (mouvement caisse positif). Avec `ecriture_id`, le retrait est créé déjà lié au brouillon bancaire « Transfert interne — retrait d'espèces ». Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie le mouvement de caisse créé en JSON (avec `montant`).",
     {
       date_retrait: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Date du retrait (YYYY-MM-DD)'),
       montant: z.string().describe('Montant retiré (ex: "80,00")'),
@@ -51,7 +51,7 @@ export function registerRetraitsEspecesTools(server: McpServer, ctx: McpContext)
 
   server.tool(
     'rapprocher_retrait_especes',
-    "Lie un retrait d'espèces (mouvement caisse) à l'écriture banque correspondante : même n° de pièce des deux côtés, mouvement marqué 'rapproche'.",
+    "Lie un retrait d'espèces (mouvement caisse) à l'écriture banque correspondante : même n° de pièce des deux côtés, mouvement marqué 'rapproche'. Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie le mouvement mis à jour en JSON (avec `montant`).",
     {
       mouvement_id: z.string().describe('ID du mouvement caisse de type retrait (CAI-XXX)'),
       ecriture_id: z.string().describe("ID de l'écriture banque (brouillon transfert interne)"),

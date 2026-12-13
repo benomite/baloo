@@ -32,7 +32,7 @@ export function registerAnneeTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'vue_annee',
-    "Bilan réalisé d'un exercice par unité, hors camps : recettes, dépenses, solde et nombre d'écritures pour chaque unité, plus une ligne pour les écritures non imputées. Signale les brouillons et jusqu'où vont réellement les données (dernière écriture, dernier import Comptaweb).",
+    "Bilan réalisé d'un exercice par unité, hors camps : recettes, dépenses, solde et nombre d'écritures pour chaque unité, plus une ligne pour les écritures non imputées. Signale les brouillons et jusqu'où vont réellement les données (dernière écriture, dernier import Comptaweb). JSON non paginé, calculé à cet appel sur la base Baloo (les écritures miroir sont celles du dernier sync_run : voir le dernier import indiqué dans la réponse) ; aucun appel Comptaweb ; lecture seule. Camps exclus par défaut (hors_activite_ids pour changer).",
     {
       exercice: z
         .string()
@@ -53,7 +53,7 @@ export function registerAnneeTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'vue_annee_unite',
-    "Détail d'une unité sur l'exercice, hors camps : ventilation par activité et liste complète des écritures. Passer unite_id=null pour les écritures non imputées à une unité.",
+    "Détail d'une unité sur l'exercice, hors camps : ventilation par activité et liste complète des écritures. Passer unite_id=null pour les écritures non imputées à une unité. Renvoie { unite_id, exercice, bornes, totalRecettes, totalDepenses, solde (en centimes), parActivite, ecritures } : non paginé, TOUTES les écritures de l'unité sur l'exercice. Calculé à cet appel sur la base Baloo (miroirs = dernier sync_run, cf. vue_annee pour la date du dernier import) ; aucun appel Comptaweb ; lecture seule.",
     {
       unite_id: z
         .string()

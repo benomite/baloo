@@ -2,13 +2,13 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError } from '../errors';
-import { PAGING_SHAPE, paginate, listResult } from '../paging';
+import { PAGING_SHAPE, paginate, listResult, docListe } from '../paging';
 import { listCartes, createCarte, updateCarte } from '@/lib/services/cartes';
 
 export function registerCarteTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'list_cartes',
-    "Liste les cartes (CB classique + procurement) du groupe. Utilisé pour afficher dans les formulaires Baloo et pour l'inférence depuis l'intitulé bancaire.",
+    `Liste les cartes (CB classique + procurement) du groupe : id, type, porteur, comptaweb_id, code_externe, statut. Utilisé pour les formulaires Baloo et pour l'inférence depuis l'intitulé bancaire. Sans filtre statut, seules les cartes 'active' sont listées ('ancienne' pour les autres). ${docListe()}`,
     { statut: z.enum(['active', 'ancienne']).optional(), ...PAGING_SHAPE },
     async ({ statut, limit, offset }) => {
       const rows = await listCartes({ groupId: ctx.groupId }, { statut });
@@ -18,7 +18,7 @@ export function registerCarteTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'create_carte',
-    "Ajoute une carte (CB ou procurement). Le code_externe est facultatif et sert à l'inférence auto depuis l'intitulé bancaire (ex: 'P168XLW4O' pour une carte procurement).",
+    "Ajoute une carte (CB ou procurement) ; écriture dans Baloo uniquement (comptaweb_id est seulement mémorisé, aucun appel Comptaweb). Le code_externe est facultatif et sert à l'inférence auto depuis l'intitulé bancaire (ex: 'P168XLW4O' pour une carte procurement). Renvoie un texte de confirmation (id, type, porteur).",
     {
       type: z.enum(['cb', 'procurement']),
       porteur: z.string().min(1),
@@ -41,7 +41,7 @@ export function registerCarteTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_carte',
-    'Met à jour une carte (statut, code_externe, comptaweb_id, porteur).',
+    "Met à jour une carte (statut, code_externe, comptaweb_id, porteur) ; écriture dans Baloo uniquement, aucun appel Comptaweb. Seuls les champs fournis changent (null = effacer). Renvoie un texte de confirmation ; erreur si l'id est inconnu (cf. list_cartes).",
     {
       id: z.string(),
       porteur: z.string().optional(),

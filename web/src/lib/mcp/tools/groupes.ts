@@ -5,14 +5,14 @@ import { notFoundError } from '../errors';
 import { getGroupe, updateGroupe } from '@/lib/services/groupes';
 
 export function registerGroupeTools(server: McpServer, ctx: McpContext) {
-  server.tool('get_groupe', 'Renvoie les informations du groupe courant.', {}, async () => {
+  server.tool('get_groupe', "Renvoie en JSON la fiche du groupe courant (nom, territoire, adresse, email de contact, IBAN principal, taux_km_millicents, dernier_exercice_clos, notes) telle qu'enregistrée dans Baloo, lue à cet appel ; aucun appel Comptaweb ; lecture seule.", {}, async () => {
     const row = await getGroupe({ groupId: ctx.groupId });
     return { content: [{ type: 'text' as const, text: JSON.stringify(row, null, 2) }] };
   });
 
   server.tool(
     'update_groupe',
-    'Met à jour les informations du groupe courant (nom, territoire, adresse, email, IBAN principal, taux kilométrique, dernier exercice clos).',
+    "Met à jour la fiche du groupe courant dans Baloo (nom, territoire, adresse, email, IBAN principal, taux kilométrique, dernier exercice clos, notes) ; seuls les champs fournis changent. Aucun appel Comptaweb. Attention : dernier_exercice_clos change ce que Baloo lit et écrit pour cet exercice. Renvoie un texte de confirmation.",
     {
       nom: z.string().optional(),
       territoire: z.string().nullable().optional(),

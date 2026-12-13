@@ -32,6 +32,8 @@ export function registerEcrituresComptawebTools(server: McpServer, ctx: McpConte
       'le sync_run la rattache à ce brouillon (même sens, même montant, date proche) au lieu de créer un second brouillon.',
       "L'imputation peut être complétée ensuite avec update_ecriture, puis le brouillon s'envoie avec push_brouillon_comptaweb.",
       "Avant de créer, vérifie avec list_ecritures(pending_only=true) qu'un brouillon de même montant n'existe pas déjà.",
+      "Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie { ok: true, ecriture } (l'écriture créée, avec `montant`) ;",
+      'en erreur (isError) { ok: false, message }.',
     ].join(' '),
     {
       date_ecriture: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Date (YYYY-MM-DD)'),
@@ -73,6 +75,9 @@ export function registerEcrituresComptawebTools(server: McpServer, ctx: McpConte
       "depuis l'aperçu. Après l'envoi l'écriture est en pending_sync ; le sync_run suivant la reconnaît comme la ligne",
       "Comptaweb (pas de doublon). Un refus de Comptaweb laisse le brouillon tel quel et dit quoi corriger.",
       "Un transfert interne (dépôt / retrait d'espèces) s'envoie aussi d'ici ; il passe directement en mirror.",
+      "APPELLE Comptaweb en direct (même l'aperçu ouvre une session Comptaweb pour valider) ; seul l'envoi réel (dry_run=false)",
+      "ÉCRIT dans Comptaweb. Renvoie { ok, dryRun, message, … } (aperçu : `apercu` + `confirmation` ; envoi : résultat) ;",
+      'en erreur (isError) { ok: false, message } disant quoi corriger.',
     ].join(' '),
     {
       ecriture_id: z.string().describe('ID du brouillon (ex: ECR-2026-123)'),
