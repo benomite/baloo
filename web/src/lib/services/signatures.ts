@@ -151,6 +151,25 @@ export async function supersedeSignatures(
   return actives.length;
 }
 
+// Périme les signatures actives d'un document SAUF celles de ces rôles. Sert à
+// la réouverture d'un refus : la validation d'avant ne vaut plus, la signature
+// du demandeur (contenu inchangé) reste.
+export async function supersedeSignaturesExcept(
+  document_type: string,
+  document_id: string,
+  keepRoles: SignerRole[],
+  db: DbWrapper = getDb(),
+): Promise<number> {
+  const actives = (await listSignatures(document_type, document_id, db)).filter(
+    (s) => !keepRoles.includes(s.signer_role),
+  );
+  const at = currentTimestamp();
+  for (const s of actives) {
+    await db.prepare('UPDATE signatures SET superseded_at = ? WHERE id = ?').run(at, s.id);
+  }
+  return actives.length;
+}
+
 // Vérifie l'intégrité de la chaîne : recalcule chain_hash de chaque
 // signature et compare. Retourne `true` si toutes les signatures sont
 // cohérentes, `false` si une modification est détectée.

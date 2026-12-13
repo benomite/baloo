@@ -23,13 +23,20 @@ import { Input } from '@/components/ui/input';
 import { PendingButton } from '@/components/shared/pending-button';
 import { getCurrentContext } from '@/lib/context';
 import { justifUrl } from '@/lib/justif-url';
-import { canEditAbandon, getAbandon, type AbandonStatus } from '@/lib/services/abandons';
+import {
+  canEditAbandon,
+  getAbandon,
+  listAbandonHistorique,
+  type AbandonHistoriqueEntry,
+  type AbandonStatus,
+} from '@/lib/services/abandons';
 import { Button } from '@/components/ui/button';
 import { listJustificatifs } from '@/lib/queries/justificatifs';
 import { getGroupe } from '@/lib/services/groupes';
 import {
   markAbandonSentToNational,
   refuseAbandon,
+  reopenAbandon,
   setCerfaEmis,
   validateAbandon,
 } from '@/lib/actions/abandons';
@@ -71,12 +78,13 @@ export default async function AbandonDetailPage({
   if (!isAdmin && !isOwner) notFound();
   const canEdit = canEditAbandon(a.status, { isAdmin, isOwner });
 
-  const [feuilles, justifs, groupe, signatures, chain] = await Promise.all([
+  const [feuilles, justifs, groupe, signatures, chain, historique] = await Promise.all([
     listJustificatifs('abandon_feuille', id),
     listJustificatifs('abandon', id),
     getGroupe({ groupId: ctx.groupId }),
     listSignatures(ABANDON_DOCUMENT_TYPE, id),
     verifyChain(ABANDON_DOCUMENT_TYPE, id),
+    listAbandonHistorique(id),
   ]);
 
   const currentIdx = stepIndex(a.status);
@@ -106,7 +114,7 @@ export default async function AbandonDetailPage({
           canEdit ? (
             <Link href={`/abandons/${id}/edit`}>
               <Button variant="outline" size="sm">
-                Modifier
+                {a.status === 'refuse' ? 'Corriger et renvoyer' : 'Modifier'}
               </Button>
             </Link>
           ) : null
@@ -145,6 +153,7 @@ export default async function AbandonDetailPage({
       ) : (
         <Alert variant="error" icon={XCircle} className="mb-6">
           Demande refusée{a.motif_refus ? ` — motif : ${a.motif_refus}` : ''}.
+          {canEdit && ' Tu peux la corriger et la renvoyer.'}
         </Alert>
       )}
 
@@ -185,6 +194,8 @@ export default async function AbandonDetailPage({
               )}
             </dl>
           </Section>
+
+          <HistoriqueCard entries={historique} />
 
           {isAdmin && (
             <AdminActions
@@ -254,6 +265,34 @@ export default async function AbandonDetailPage({
         </aside>
       </div>
     </div>
+  );
+}
+
+const HISTORIQUE_LABEL: Record<AbandonHistoriqueEntry['evenement'], string> = {
+  refuse: 'Refusé',
+  resoumis: 'Corrigé et renvoyé',
+  reouvert: 'Rouvert par la trésorerie',
+};
+
+// Refus, réouvertures et renvois : un refus (et son motif) n'y disparaît jamais.
+function HistoriqueCard({ entries }: { entries: AbandonHistoriqueEntry[] }) {
+  if (entries.length === 0) return null;
+  return (
+    <Section title="Historique">
+      <ul className="space-y-2 text-[13px]">
+        {entries.map((e) => (
+          <li key={e.id}>
+            <span className="font-medium text-fg">{HISTORIQUE_LABEL[e.evenement]}</span>{' '}
+            <span className="text-fg-subtle tabular-nums">{e.created_at.slice(0, 10)}</span>
+            {e.motif && (
+              <div className="text-fg-muted">
+                {e.evenement === 'refuse' ? 'Motif' : 'Motif du refus précédent'} : {e.motif}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 
@@ -380,6 +419,7 @@ function AdminActions({
   const canMarkSent = status === 'valide';
   const canRefuse = status === 'a_traiter' || status === 'valide';
   const canToggleCerfa = status === 'envoye_national';
+  const canReopen = status === 'refuse';
 
   return (
     <Section title="Actions" subtitle="Faire avancer l'abandon dans le workflow.">
@@ -387,6 +427,14 @@ function AdminActions({
         <form action={validateAbandon.bind(null, id)}>
           <PendingButton size="sm" pendingLabel="Validation…">
             Valider la demande
+          </PendingButton>
+        </form>
+      )}
+
+      {canReopen && (
+        <form action={reopenAbandon.bind(null, id)}>
+          <PendingButton size="sm" variant="outline" pendingLabel="Réouverture…">
+            Rouvrir la demande
           </PendingButton>
         </form>
       )}

@@ -87,6 +87,46 @@ export async function sendAbandonCreatedEmail(params: AbandonCreatedParams): Pro
   ));
 }
 
+interface AbandonResoumisParams {
+  to: string[];
+  abandonId: string;
+  donateur: string;
+  natureDescription: string;
+  amountCents: number;
+  motifPrecedent: string | null;
+  appUrl: string;
+}
+
+// Un abandon refusé revient corrigé : aux trésoriers.
+export async function sendAbandonResoumisEmail(params: AbandonResoumisParams): Promise<void> {
+  if (params.to.length === 0) return;
+  const url = `${params.appUrl.replace(/\/$/, '')}/abandons/${params.abandonId}`;
+  const text = [
+    `Bonjour,`,
+    ``,
+    `Un abandon de frais refusé a été corrigé et renvoyé : il est de nouveau à traiter.`,
+    ``,
+    `  • Donateur : ${params.donateur}`,
+    `  • Nature : ${params.natureDescription}`,
+    `  • Montant : ${formatAmount(params.amountCents)}`,
+    `  • Référence : ${params.abandonId}`,
+    `  • Motif du refus précédent : ${params.motifPrecedent ?? '— non précisé.'}`,
+    ``,
+    `Pour le traiter :`,
+    `  ${url}`,
+    ``,
+    `À bientôt sur Baloo.`,
+  ].join('\n');
+
+  await Promise.all(params.to.map((to) =>
+    sendMail({
+      to,
+      subject: `Abandon de frais renvoyé après refus — ${params.donateur} (${formatAmount(params.amountCents)})`,
+      text,
+    }),
+  ));
+}
+
 // Suites d'un abandon, au demandeur.
 export type AbandonEvenement = 'valide' | 'refuse' | 'envoye_national' | 'cerfa_emis';
 

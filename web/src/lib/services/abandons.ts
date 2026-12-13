@@ -1,4 +1,5 @@
 import { getDb } from '../db';
+import { randomUUID } from 'node:crypto';
 import { nextId, currentTimestamp } from '../ids';
 import { nullIfEmpty } from '../utils/form';
 import { uniteScopeSql } from '../scope';
@@ -171,13 +172,55 @@ export async function createAbandon(
   return (await db.prepare('SELECT * FROM abandons_frais WHERE id = ?').get<Abandon>(id))!;
 }
 
-// Une demande reste modifiable (champs, pièces) tant qu'elle est `a_traiter` :
-// après validation, la feuille part au national et doit rester figée.
+// Une demande reste modifiable (champs, pièces) tant qu'elle est `a_traiter`,
+// ou `refuse` (#145 : le demandeur corrige et renvoie). Après validation, la
+// feuille part au national et doit rester figée.
 export function canEditAbandon(
   status: AbandonStatus,
   who: { isAdmin: boolean; isOwner: boolean },
 ): boolean {
-  return status === 'a_traiter' && (who.isAdmin || who.isOwner);
+  return (status === 'a_traiter' || status === 'refuse') && (who.isAdmin || who.isOwner);
+}
+
+export type AbandonHistoriqueEvenement = 'refuse' | 'resoumis' | 'reouvert';
+
+export interface AbandonHistoriqueEntry {
+  id: string;
+  abandon_id: string;
+  evenement: AbandonHistoriqueEvenement;
+  motif: string | null;
+  acteur_user_id: string | null;
+  created_at: string;
+}
+
+// Historique d'un abandon (#145) : un refus et son motif y restent même
+// quand l'abandon est resoumis ou rouvert.
+export async function recordAbandonEvent(
+  abandonId: string,
+  evenement: AbandonHistoriqueEvenement,
+  opts: { motif?: string | null; acteurUserId?: string | null } = {},
+): Promise<void> {
+  await getDb()
+    .prepare(
+      `INSERT INTO abandons_historique (id, abandon_id, evenement, motif, acteur_user_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      `ABH-${randomUUID()}`,
+      abandonId,
+      evenement,
+      nullIfEmpty(opts.motif),
+      nullIfEmpty(opts.acteurUserId),
+      currentTimestamp(),
+    );
+}
+
+export async function listAbandonHistorique(abandonId: string): Promise<AbandonHistoriqueEntry[]> {
+  return await getDb()
+    .prepare(
+      'SELECT * FROM abandons_historique WHERE abandon_id = ? ORDER BY created_at ASC, rowid ASC',
+    )
+    .all<AbandonHistoriqueEntry>(abandonId);
 }
 
 export interface EditAbandonInput {
@@ -195,6 +238,7 @@ export interface EditAbandonInput {
 
 // Édition des champs métier d'une demande. Le garde-fou de statut est dans
 // la requête : une demande validée entre-temps n'est pas touchée (null).
+// Une demande refusée repasse `a_traiter` (le motif reste dans l'historique).
 export async function editAbandon(
   { groupId }: AbandonContext,
   id: string,
@@ -205,8 +249,8 @@ export async function editAbandon(
       `UPDATE abandons_frais
        SET donateur = ?, prenom = ?, nom = ?, email = ?, amount_cents = ?,
            date_depense = ?, nature = ?, unite_id = ?, annee_fiscale = ?,
-           notes = ?, updated_at = ?
-       WHERE id = ? AND group_id = ? AND status = 'a_traiter'`,
+           notes = ?, status = 'a_traiter', motif_refus = NULL, updated_at = ?
+       WHERE id = ? AND group_id = ? AND status IN ('a_traiter', 'refuse')`,
     )
     .run(
       input.donateur,
@@ -289,13 +333,13 @@ export async function updateAbandon(
   return (await getDb().prepare('SELECT * FROM abandons_frais WHERE id = ?').get<Abandon>(id))!;
 }
 
-// Validation des transitions de status. Refusé est terminal (sauf si on
-// veut ré-ouvrir, à voir plus tard).
+// Validation des transitions de status. Un refus peut être rouvert (trésorier
+// / RG) ou resoumis par son demandeur (#145).
 const ALLOWED_TRANSITIONS: Record<AbandonStatus, AbandonStatus[]> = {
   a_traiter: ['valide', 'refuse'],
   valide: ['envoye_national', 'refuse'],
   envoye_national: [],
-  refuse: [],
+  refuse: ['a_traiter'],
 };
 
 export function isAllowedAbandonTransition(

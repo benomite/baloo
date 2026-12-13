@@ -26,6 +26,7 @@ import {
 } from '../email/depot';
 import {
   sendAbandonCreatedEmail,
+  sendAbandonResoumisEmail,
   sendAbandonSuiteEmail,
   type AbandonEvenement,
 } from '../email/abandon';
@@ -163,6 +164,33 @@ export async function notifierAbandonCree(
       natureDescription: abandon.nature,
       amountCents: abandon.amount_cents,
       dateDepense: abandon.date_depense,
+      appUrl: appUrl ?? (await resolveAppUrl()),
+    });
+  });
+}
+
+/** Un abandon refusé revient corrigé : les trésoriers, sauf celui qui le renvoie. */
+export async function notifierAbandonResoumis(
+  acteur: { groupId: string; email: string },
+  abandon: {
+    id: string;
+    donateur: string;
+    nature: string;
+    amount_cents: number;
+    motif_refus: string | null;
+  },
+  appUrl?: string,
+): Promise<void> {
+  await bestEffort('abandons', 'Notif trésoriers (abandon resoumis) échouée', async () => {
+    const to = await destinatairesCreation(acteur.groupId, acteur.email);
+    if (to.length === 0) return;
+    await sendAbandonResoumisEmail({
+      to,
+      abandonId: abandon.id,
+      donateur: abandon.donateur,
+      natureDescription: abandon.nature,
+      amountCents: abandon.amount_cents,
+      motifPrecedent: abandon.motif_refus,
       appUrl: appUrl ?? (await resolveAppUrl()),
     });
   });
