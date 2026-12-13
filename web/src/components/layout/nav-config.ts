@@ -55,7 +55,8 @@ export const DESKTOP_GROUPS: NavGroup[] = [
     title: 'Process',
     items: [
       { href: '/depot', adminHref: '/depots', label: 'Déposer', adminLabel: 'Dépôts', icon: Paperclip, roles: MEMBERS },
-      { href: '/remboursements', label: 'Mes demandes', adminLabel: 'Remboursements', icon: HandCoins, roles: MEMBERS },
+      // « Mes demandes » (#80) : dépôts + remboursements + dons au même endroit.
+      { href: '/demandes', adminHref: '/remboursements', label: 'Mes demandes', adminLabel: 'Remboursements', icon: HandCoins, roles: MEMBERS },
       { href: '/abandons', label: 'Abandons', icon: Gift, roles: MEMBERS },
     ],
   },
@@ -106,6 +107,8 @@ export function resolveNavItem(item: NavItem, role: string): ResolvedNavItem {
 export interface MobileTab {
   key: 'depot' | 'demandes' | 'abandons' | 'camps' | 'plus';
   href: string;
+  /** href admin (ex. Demandes → /remboursements). */
+  adminHref?: string;
   label: string;
   icon: LucideIcon;
   roles?: Role[];
@@ -115,7 +118,7 @@ export interface MobileTab {
 // ordre d'affichage.
 export const MOBILE_TABS: MobileTab[] = [
   { key: 'depot', href: '/depot', label: 'Déposer', icon: Paperclip, roles: MEMBERS },
-  { key: 'demandes', href: '/remboursements', label: 'Demandes', icon: HandCoins, roles: MEMBERS },
+  { key: 'demandes', href: '/demandes', adminHref: '/remboursements', label: 'Demandes', icon: HandCoins, roles: MEMBERS },
   { key: 'abandons', href: '/abandons', label: 'Abandons', icon: Gift, roles: MEMBERS },
   { key: 'camps', href: '/camps', label: 'Camps', icon: Tent, roles: CAMPS },
   { key: 'plus', href: '#plus', label: 'Plus', icon: Ellipsis, roles: ADMIN },
@@ -129,6 +132,10 @@ export function visibleItemsForRole(items: NavItem[], role: string): NavItem[] {
   return items.filter((i) => roleAllowed(i.roles, role));
 }
 
+/** Onglets mobiles visibles, href résolu selon le rôle (admin / défaut). */
 export function visibleTabsForRole(role: string): MobileTab[] {
-  return MOBILE_TABS.filter((t) => roleAllowed(t.roles, role));
+  const admin = isAdminRole(role);
+  return MOBILE_TABS.filter((t) => roleAllowed(t.roles, role)).map((t) =>
+    admin && t.adminHref ? { ...t, href: t.adminHref } : t,
+  );
 }

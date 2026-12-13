@@ -24,6 +24,7 @@ export default function robots(): MetadataRoute.Robots {
           '/caisse/',
           '/depots/',
           '/depot/',
+          '/demandes/',
           '/inbox/',
           '/budgets/',
           '/comptaweb/',

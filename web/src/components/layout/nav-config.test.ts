@@ -36,7 +36,7 @@ describe('nav-config — structure des groupes', () => {
 describe('nav-config — desktop, filtrage par rôle', () => {
   it('le trésorier voit process (sans Camps) + activités + comptabilité + administration', () => {
     const process = visibleItemsForRole(group('process').items, 'tresorier').map((i) => i.href);
-    expect(process).toEqual(['/depot', '/remboursements', '/abandons']);
+    expect(process).toEqual(['/depot', '/demandes', '/abandons']);
     const activites = visibleItemsForRole(group('activites').items, 'tresorier').map((i) => i.href);
     expect(activites).toEqual(['/camps', '/annee']);
     const compta = visibleItemsForRole(group('comptabilite').items, 'tresorier').map((i) => i.href);
@@ -53,7 +53,7 @@ describe('nav-config — desktop, filtrage par rôle', () => {
 
   it('le membre voit Déposer/Demandes/Abandons mais PAS Camps (ni activités)', () => {
     const process = visibleItemsForRole(group('process').items, 'membre').map((i) => i.href);
-    expect(process).toEqual(['/depot', '/remboursements', '/abandons']);
+    expect(process).toEqual(['/depot', '/demandes', '/abandons']);
     expect(visibleItemsForRole(group('activites').items, 'membre')).toHaveLength(0);
     expect(visibleItemsForRole(group('comptabilite').items, 'membre')).toHaveLength(0);
     expect(visibleItemsForRole(group('administration').items, 'membre')).toHaveLength(0);
@@ -62,7 +62,7 @@ describe('nav-config — desktop, filtrage par rôle', () => {
 
 describe('nav-config — resolveNavItem (role-switch)', () => {
   const depot = group('process').items.find((i) => i.href === '/depot')!;
-  const rembs = group('process').items.find((i) => i.href === '/remboursements')!;
+  const rembs = group('process').items.find((i) => i.href === '/demandes')!;
 
   it('Déposer pointe vers /depots avec le libellé "Dépôts" pour un admin', () => {
     expect(resolveNavItem(depot, 'tresorier')).toMatchObject({ href: '/depots', label: 'Dépôts' });
@@ -75,6 +75,12 @@ describe('nav-config — resolveNavItem (role-switch)', () => {
   it('Remboursements : "Remboursements" pour admin, "Mes demandes" pour membre', () => {
     expect(resolveNavItem(rembs, 'RG').label).toBe('Remboursements');
     expect(resolveNavItem(rembs, 'membre').label).toBe('Mes demandes');
+  });
+
+  it('« Mes demandes » (dépôts + rembs + dons) mène à /demandes pour membre et chef, /remboursements pour admin', () => {
+    expect(resolveNavItem(rembs, 'membre').href).toBe('/demandes');
+    expect(resolveNavItem(rembs, 'chef').href).toBe('/demandes');
+    expect(resolveNavItem(rembs, 'tresorier').href).toBe('/remboursements');
   });
 });
 
@@ -91,5 +97,12 @@ describe('nav-config — mobile', () => {
 
   it('le membre voit Déposer / Demandes / Abandons, sans Camps ni Plus', () => {
     expect(visibleTabsForRole('membre').map((t) => t.key)).toEqual(['depot', 'demandes', 'abandons']);
+  });
+
+  it('l’onglet Demandes mène à /demandes (membre, chef) et à /remboursements (admin)', () => {
+    const demandes = (role: string) => visibleTabsForRole(role).find((t) => t.key === 'demandes')!.href;
+    expect(demandes('membre')).toBe('/demandes');
+    expect(demandes('chef')).toBe('/demandes');
+    expect(demandes('RG')).toBe('/remboursements');
   });
 });

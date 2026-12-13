@@ -10,7 +10,7 @@ import { CategoryPicker } from '@/components/shared/category-picker';
 import { PendingButton } from '@/components/shared/pending-button';
 import { getCurrentContext } from '@/lib/context';
 import { isAdminRole } from '@/components/layout/nav-config';
-import { canEditDepot, canViewDepot, getDepot } from '@/lib/services/depots';
+import { canEditDepot, canViewDepot, getDepot, type Depot } from '@/lib/services/depots';
 import {
   listUnites,
   listCategories,
@@ -49,16 +49,9 @@ export default async function EditDepotPage({
     );
   }
 
-  const [unitesAll, categoriesAll, cartesAll, topCategoryIds, activites] = await Promise.all([
-    listUnites(),
-    listCategories(),
-    listCartes(),
-    getTopCategoryIds(5),
-    listSelectableActivites(),
-  ]);
-  const unites = keepSelectable(unitesAll, depot.unite_id);
-  const categories = keepSelectable(categoriesAll, depot.category_id);
-  const cartes = keepSelectable(cartesAll, depot.carte_id);
+  // L'imputation (catégorie, unité, activité, carte) n'est montrée qu'aux
+  // admins ; l'action `updateDepot` la conserve telle quelle pour un déposeur.
+  const refs = actor.isAdmin ? await loadAccountingRefs(depot) : null;
   const amountInput =
     depot.amount_cents != null ? formatAmount(depot.amount_cents).replace(' €', '') : '';
 
@@ -83,7 +76,7 @@ export default async function EditDepotPage({
           <Field label="Titre" htmlFor="titre" required>
             <Input id="titre" name="titre" required defaultValue={depot.titre} />
           </Field>
-          <Field label="Description" htmlFor="description" hint="optionnel">
+          <Field label="À quoi ça a servi ?" htmlFor="description" hint="optionnel">
             <Textarea id="description" name="description" rows={2} defaultValue={depot.description ?? ''} />
           </Field>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -101,6 +94,45 @@ export default async function EditDepotPage({
               <Input id="date_estimee" name="date_estimee" type="date" defaultValue={depot.date_estimee ?? ''} />
             </Field>
           </div>
+        </Section>
+        {refs && (
+          <AccountingFields depot={depot} refs={refs} />
+        )}
+        <div className="flex justify-end">
+          <PendingButton>Enregistrer les modifications</PendingButton>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+async function loadAccountingRefs(depot: Depot) {
+  const [unitesAll, categoriesAll, cartesAll, topCategoryIds, activites] = await Promise.all([
+    listUnites(),
+    listCategories(),
+    listCartes(),
+    getTopCategoryIds(5),
+    listSelectableActivites(),
+  ]);
+  return {
+    unites: keepSelectable(unitesAll, depot.unite_id),
+    categories: keepSelectable(categoriesAll, depot.category_id),
+    cartes: keepSelectable(cartesAll, depot.carte_id),
+    topCategoryIds,
+    activites,
+  };
+}
+
+// Imputation comptable : réservée au trésorier / RG.
+function AccountingFields({
+  depot,
+  refs: { unites, categories, cartes, topCategoryIds, activites },
+}: {
+  depot: Depot;
+  refs: Awaited<ReturnType<typeof loadAccountingRefs>>;
+}) {
+  return (
+        <Section title="Informations comptables">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Catégorie" htmlFor="category_id">
               <CategoryPicker
@@ -145,10 +177,5 @@ export default async function EditDepotPage({
             </Field>
           </div>
         </Section>
-        <div className="flex justify-end">
-          <PendingButton>Enregistrer les modifications</PendingButton>
-        </div>
-      </form>
-    </div>
   );
 }

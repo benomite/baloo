@@ -39,8 +39,8 @@ const ROLE_ACTIONS: Record<string, Action[]> = {
   ],
   RG: [
     {
-      label: 'Valider les demandes après le trésorier',
-      description: 'remboursements et abandons (double validation).',
+      label: 'Contresigner les remboursements',
+      description: 'après la validation du trésorier, avant le virement.',
     },
     {
       label: 'Suivre la trésorerie du groupe',
@@ -49,8 +49,8 @@ const ROLE_ACTIONS: Record<string, Action[]> = {
   ],
   chef: [
     {
-      label: 'Voir la compta de ton unité',
-      description: 'budget, dépenses, recettes filtrées sur ton scope.',
+      label: 'Suivre les camps de ton unité',
+      description: 'budget et dépenses de chaque camp.',
     },
     {
       label: 'Faire une demande de remboursement',

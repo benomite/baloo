@@ -41,8 +41,9 @@ export default async function AidePage() {
 
       <Alert variant="info" className="mb-6">
         Baloo est l&apos;outil de comptabilité du groupe SGDF. Il sert à suivre l&apos;argent qui
-        rentre et qui sort, à rembourser les bénévoles qui avancent des frais, et à émettre les
-        reçus fiscaux pour ceux qui font des dons.
+        rentre et qui sort, à rembourser les bénévoles qui avancent des frais, et à transmettre
+        au national les dons au groupe (abandons de frais) pour qu&apos;il émette les reçus
+        fiscaux.
       </Alert>
 
       <div className="space-y-6">
@@ -72,7 +73,7 @@ export default async function AidePage() {
               </Step>
               <Step icon={Mail} title="Tu reçois un mail à chaque étape">
                 Validation Trésorier → Validation RG → Virement effectué → Terminé. Tu peux
-                suivre l&apos;état de ta demande depuis la <CodeLink href="/">page d&apos;accueil</CodeLink>.
+                suivre l&apos;état de ta demande dans <CodeLink href="/demandes">Mes demandes</CodeLink>.
               </Step>
             </Steps>
           </Section>
