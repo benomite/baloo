@@ -169,7 +169,7 @@ export function registerInboxTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'inbox_auto_match',
-    'Déclenche le matching auto strict (montant exact, date ±1j, unicité symétrique). Idempotent.',
+    'Déclenche le matching auto strict (montant exact, date ±1j, unicité symétrique). Idempotent. rejected_ambiguous liste les dépôts et écritures non liés car plusieurs candidats matchent, avec leurs candidats.',
     {},
     async () => {
       const result = await applyAutoLinks(ctx.groupId);
@@ -177,7 +177,17 @@ export function registerInboxTools(server: McpServer, ctx: McpContext) {
         content: [
           {
             type: 'text' as const,
-            text: JSON.stringify({ linked: result.pairs, rejected_ambiguous: [] }, null, 2),
+            text: JSON.stringify(
+              {
+                linked: result.pairs,
+                rejected_ambiguous: result.ambiguous.map((a) => ({
+                  [a.kind === 'depot' ? 'depot_id' : 'ecriture_id']: a.id,
+                  [a.kind === 'depot' ? 'candidate_ecriture_ids' : 'candidate_depot_ids']: a.candidates,
+                })),
+              },
+              null,
+              2,
+            ),
           },
         ],
       };
