@@ -71,20 +71,20 @@ describe('sync MCP tools (Phase 2 Task 5)', () => {
     );
   });
 
-  it('sync_run transmet scope (défaut recent)', async () => {
+  it("sync_run n'expose plus scope et l'ignore avec une note s'il est passé", async () => {
+    expect(tools.sync_run.schema).not.toHaveProperty('scope');
+    const r = await tools.sync_run.handler({ scope: 'exercice' });
+    const parsed = parseToolResult(r) as { status: string; note?: string };
+    expect(parsed.status).toBe('ok');
+    expect(parsed.note).toContain('scope');
     const mod = await import('@/lib/services/sync-cycle');
-    await tools.sync_run.handler({});
     expect(mod.runSyncCycle).toHaveBeenCalledWith(
       expect.anything(),
       'g-test',
-      expect.objectContaining({ scope: 'recent' }),
+      expect.not.objectContaining({ scope: expect.anything() }),
     );
-    await tools.sync_run.handler({ scope: 'exercice' });
-    expect(mod.runSyncCycle).toHaveBeenCalledWith(
-      expect.anything(),
-      'g-test',
-      expect.objectContaining({ scope: 'exercice' }),
-    );
+    const sans = parseToolResult(await tools.sync_run.handler({})) as { note?: string };
+    expect(sans.note).toBeUndefined();
   });
 
   it('sync_run marque isError quand status=failed', async () => {

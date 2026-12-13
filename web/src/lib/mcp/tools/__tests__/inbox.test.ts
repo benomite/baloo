@@ -31,7 +31,7 @@ vi.mock('@/lib/services/depots', () => ({
 }));
 
 vi.mock('@/lib/services/inbox-auto', () => ({
-  applyAutoLinks: vi.fn(async () => ({ pairs: [['DEP-001', 'JUS-001']] })),
+  applyAutoLinks: vi.fn(async () => ({ pairs: [['DEP-001', 'JUS-001']], ambiguous: [] })),
 }));
 
 describe('inbox tools (Vague 5)', () => {
@@ -111,5 +111,24 @@ describe('inbox tools (Vague 5)', () => {
     const r = await tools.inbox_auto_match.handler({});
     const parsed = parseToolResult(r) as { linked: unknown[] };
     expect(parsed.linked).toHaveLength(1);
+  });
+
+  it('inbox_auto_match remonte les cas ambigus avec leurs candidats', async () => {
+    const mod = await import('@/lib/services/inbox-auto');
+    vi.mocked(mod.applyAutoLinks).mockResolvedValueOnce({
+      applied: 0,
+      pairs: [],
+      ambiguous: [
+        { kind: 'ecriture', id: 'DEP-002', candidates: ['JUS-002', 'JUS-003'] },
+        { kind: 'depot', id: 'JUS-002', candidates: ['DEP-002', 'DEP-004'] },
+      ],
+    } as never);
+    const r = await tools.inbox_auto_match.handler({});
+    const parsed = parseToolResult(r) as { linked: unknown[]; rejected_ambiguous: unknown[] };
+    expect(parsed.linked).toEqual([]);
+    expect(parsed.rejected_ambiguous).toEqual([
+      { ecriture_id: 'DEP-002', candidate_depot_ids: ['JUS-002', 'JUS-003'] },
+      { depot_id: 'JUS-002', candidate_ecriture_ids: ['DEP-002', 'DEP-004'] },
+    ]);
   });
 });
