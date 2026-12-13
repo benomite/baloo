@@ -29,6 +29,19 @@ export function captureTools(
     ) {
       tools[name] = { name, description, schema, handler };
     },
+    // Forme `registerTool(name, { description, inputSchema }, handler)` (ex. sync_run).
+    registerTool(
+      name: string,
+      config: { description?: string; inputSchema?: unknown },
+      handler: (input?: Record<string, unknown>) => Promise<unknown>,
+    ) {
+      tools[name] = {
+        name,
+        description: config.description ?? '',
+        schema: (config.inputSchema ?? {}) as Record<string, unknown>,
+        handler,
+      };
+    },
   } as unknown as McpServer;
 
   const fullCtx: McpContext = {
