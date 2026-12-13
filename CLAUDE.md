@@ -64,6 +64,7 @@ Le MCP Baloo expose les outils suivants :
 - `cw_list_rapprochement_bancaire` — lignes bancaires non rapprochées et écritures comptables non rapprochées, avec sous-lignes DSP2.
 
 **Intranet SGDF (lecture seule, #112)** :
+- `intranet_paiements_familles(start, end, type?)` — lit l'Extraction des paiements (export détaillé) : lignes (date, famille, montant en centimes, type, référence) + totaux par type. Aucune donnée d'enfant (colonnes écartées au parsing), rien stocké.
 - `intranet_connexion` — ouvre la session Intranet (même compte SGDF que Comptaweb) et dit si elle fonctionne (groupe, utilisateur) ; ne lit aucune donnée métier. Le client (`web/src/lib/intranet/`) n'atteint qu'une liste blanche de pages et n'envoie que des postbacks de filtre / recherche / export. Échantillons anonymisés pour les parseurs : `pnpm intranet:echantillons` (à lancer à la main, jamais en CI).
 - `intranet_prelevements_national({date_debut, date_fin})` (#113) — prélèvements du national (Journal structure, compte 6586) et annulations sur la période : date, libellé, montant en centimes (annulation = crédit, négatif), référence, + total. Lu à la demande via l'export CSV ; rien n'est stocké.
 
