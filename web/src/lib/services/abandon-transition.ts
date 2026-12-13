@@ -3,6 +3,7 @@
 
 import {
   getAbandon,
+  recordAbandonEvent,
   isAllowedAbandonTransition,
   updateAbandon,
   type Abandon,
@@ -91,12 +92,24 @@ export async function applyAbandonTransition(
   if (targetStatus === 'refuse') {
     patch.motif_refus = motif;
   }
+  // Réouverture d'un refus : le motif quitte la fiche, pas l'historique.
+  if (targetStatus === 'a_traiter') {
+    patch.motif_refus = null;
+  }
   if (targetStatus === 'envoye_national' && opts.sentToNationalAt !== undefined) {
     patch.sent_to_national_at = opts.sentToNationalAt;
   }
 
   // 5. Mise à jour BDD
   const updated = await updateAbandon({ groupId: ctx.groupId }, id, patch);
+
+  // Historique : le refus (et son motif) et la réouverture restent consultables.
+  if (updated && (targetStatus === 'refuse' || targetStatus === 'a_traiter')) {
+    await recordAbandonEvent(id, targetStatus === 'refuse' ? 'refuse' : 'reouvert', {
+      motif: targetStatus === 'refuse' ? motif : current.motif_refus,
+      acteurUserId: ctx.userId,
+    });
+  }
 
   // 6. Signature du validateur (best-effort)
   if (targetStatus === 'valide') {

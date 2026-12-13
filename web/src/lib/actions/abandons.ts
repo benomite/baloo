@@ -154,7 +154,7 @@ export async function createAbandon(formData: FormData): Promise<void> {
   let created;
   try {
     created = await declareAbandon(
-      { groupId: ctx.groupId, userId: ctx.userId, email: ctx.email, name: ctx.name },
+      { groupId: ctx.groupId, userId: ctx.userId, email: ctx.email, name: ctx.name, role: ctx.role },
       {
         ...fields,
         attestation,
@@ -180,7 +180,8 @@ export async function createAbandon(formData: FormData): Promise<void> {
   redirect('/abandons?abandon_created=' + encodeURIComponent(created.id));
 }
 
-// Édition d'une demande encore `a_traiter` (demandeur ou admin) : champs
+// Édition d'une demande `a_traiter` ou refusée (demandeur ou admin) ; une
+// demande refusée repasse à traiter et les trésoriers en sont prévenus : champs
 // métier + ajout de pièces. Les pièces déjà attachées sont conservées —
 // les nouveaux fichiers s'ajoutent.
 export async function updateAbandon(id: string, formData: FormData): Promise<void> {
@@ -197,7 +198,7 @@ export async function updateAbandon(id: string, formData: FormData): Promise<voi
   if (!canEditAbandon(existing.status, { isAdmin, isOwner })) {
     redirect(
       `/abandons/${id}?error=` +
-        encodeURIComponent('Cette demande n’est plus modifiable (elle n’est plus à traiter).'),
+        encodeURIComponent('Cette demande n’est plus modifiable (elle est déjà validée).'),
     );
   }
 
@@ -211,10 +212,10 @@ export async function updateAbandon(id: string, formData: FormData): Promise<voi
   // Le contenu signe change : signatures precedentes perimees, le donateur
   // re-signe et la feuille est regeneree.
   const updated = await reviseAbandon(
-    { groupId: ctx.groupId, userId: ctx.userId, email: ctx.email, name: ctx.name },
+    { groupId: ctx.groupId, userId: ctx.userId, email: ctx.email, name: ctx.name, role: ctx.role },
     id,
     fields,
-    { attestation, clientMeta: await captureClientMeta() },
+    { attestation, clientMeta: await captureClientMeta(), appUrl: await deriveAppUrl() },
   );
   if (!updated) {
     redirect(
@@ -277,6 +278,12 @@ export async function refuseAbandon(id: string, formData: FormData): Promise<voi
     );
   }
   await transitionAbandon(id, 'refuse', { motif });
+}
+
+// Réouverture d'un abandon refusé par la trésorerie (sans attendre que le
+// demandeur le corrige).
+export async function reopenAbandon(id: string): Promise<void> {
+  await transitionAbandon(id, 'a_traiter');
 }
 
 export async function markAbandonSentToNational(id: string): Promise<void> {

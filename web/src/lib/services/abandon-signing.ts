@@ -13,7 +13,9 @@ import { getDb } from '../db';
 import {
   createAbandon,
   editAbandon,
+  canEditAbandon,
   getAbandon,
+  recordAbandonEvent,
   type Abandon,
   type CreateAbandonInput,
   type EditAbandonInput,
@@ -22,6 +24,7 @@ import { listSignatures, signDocument, supersedeSignatures, type SignerRole } fr
 import { attachJustificatif } from './justificatifs';
 import { renderFeuilleAbandonPdf } from '../pdf/feuille-abandon';
 import { logError } from '../log';
+import { notifierAbandonResoumis } from './demande-notifications';
 
 export const ABANDON_DOCUMENT_TYPE = 'abandon';
 
@@ -36,6 +39,15 @@ export interface AbandonActor {
   userId: string | null;
   email: string;
   name: string | null;
+  /** Rôle de l'acteur : seul le demandeur ou un trésorier / RG peut réviser. */
+  role: string;
+}
+
+export class AbandonForbiddenError extends Error {
+  constructor() {
+    super('Seul le demandeur ou un trésorier / RG peut modifier cet abandon, tant qu’il est à traiter ou refusé.');
+    this.name = 'AbandonForbiddenError';
+  }
 }
 
 export class AbandonAttestationError extends Error {
@@ -160,19 +172,44 @@ export async function declareAbandon(
   return abandon;
 }
 
-// Modification d'une déclaration encore à traiter : le contenu signé change,
-// les signatures précédentes deviennent périmées (gardées pour l'audit) et
-// le donateur re-signe. Retourne null si la déclaration n'est plus à traiter.
+// Modification d'une déclaration à traiter ou refusée : le contenu signé
+// change, les signatures précédentes (donateur, validation) deviennent
+// périmées (gardées pour l'audit) et le donateur re-signe. Une déclaration
+// refusée repasse `a_traiter` (son refus et son motif restent dans
+// l'historique) et les trésoriers sont prévenus qu'elle revient (#145).
+// Retourne null si la déclaration n'est plus modifiable ; lève
+// AbandonForbiddenError si l'acteur n'est ni le demandeur ni trésorier / RG.
 export async function reviseAbandon(
   actor: AbandonActor,
   id: string,
   fields: EditAbandonInput,
-  opts: { attestation: boolean; clientMeta?: ClientMeta },
+  opts: { attestation: boolean; clientMeta?: ClientMeta; appUrl?: string },
 ): Promise<Abandon | null> {
   if (opts.attestation !== true) throw new AbandonAttestationError();
+  const existing = await getAbandon({ groupId: actor.groupId }, id);
+  if (!existing) return null;
+  const isAdmin = actor.role === 'tresorier' || actor.role === 'RG';
+  const isOwner = !!existing.submitted_by_user_id && existing.submitted_by_user_id === actor.userId;
+  if (!isAdmin && !isOwner) throw new AbandonForbiddenError();
+  if (!canEditAbandon(existing.status, { isAdmin, isOwner })) return null;
+
+  const wasRefused = existing.status === 'refuse';
   const updated = await editAbandon({ groupId: actor.groupId }, id, fields);
   if (!updated) return null;
   await supersedeSignatures(ABANDON_DOCUMENT_TYPE, id);
+  if (wasRefused) {
+    await recordAbandonEvent(id, 'resoumis', {
+      motif: existing.motif_refus,
+      acteurUserId: actor.userId,
+    });
+  }
   await signAsDonateur(updated, actor, opts.clientMeta);
+  if (wasRefused) {
+    await notifierAbandonResoumis(
+      { groupId: actor.groupId, email: actor.email },
+      { ...updated, motif_refus: existing.motif_refus },
+      opts.appUrl,
+    );
+  }
   return updated;
 }

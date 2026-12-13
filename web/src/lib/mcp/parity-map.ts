@@ -29,6 +29,7 @@ export const PARITY: Record<string, ParityEntry> = {
   validateAbandon: { mcp: 'transition_abandon' },
   refuseAbandon: { mcp: 'transition_abandon' },
   markAbandonSentToNational: { mcp: 'transition_abandon' },
+  reopenAbandon: { mcp: 'transition_abandon' },
   toggleCerfaEmis: { mcp: 'update_abandon' },
   setCerfaEmis: { mcp: 'update_abandon' },
   // relances
