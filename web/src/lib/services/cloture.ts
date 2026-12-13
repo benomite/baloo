@@ -1,7 +1,15 @@
 import { getDb } from '../db';
 import { ensureDepotsSchema } from './depots';
-import { controleEcrituresSansJustif, controleDepotsOrphelins } from './export/controles';
-import type { BornesExercice } from './export/bornes';
+import type { DbWrapper } from '../db';
+import {
+  controleEcrituresSansJustif,
+  controleDepotsOrphelins,
+  controleEcrituresNonRapprochees,
+  controleEcrituresBrouillon,
+  controleEcartsMiroir,
+  type LigneControle,
+} from './export/controles';
+import { bornesPourExercice, type BornesExercice } from './export/bornes';
 
 // Contrôle "mois clôturable" : source unique pour la page /cloture et le tool
 // MCP `cloture_mois` (parité ADR-038). Lecture pure, sans effet de bord.
@@ -77,30 +85,8 @@ export async function computeClotureReport(
       // une page "mois clôturable" vit de ce cumul, contrairement au
       // contrôle "écriture sans justif" qui reste mensuel à juste titre).
       controleDepotsOrphelins(db, groupId, bornesMois, { cumulatif: true }),
-      db
-        .prepare(
-          `SELECT COUNT(*) AS n
-           FROM remboursements
-           WHERE group_id = ?
-             AND status NOT IN ('termine', 'refuse')
-             AND COALESCE(date_depense, created_at) >= ?
-             AND COALESCE(date_depense, created_at) <= ?`,
-        )
-        .get<{ n: number }>(
-          groupId,
-          startDate,
-          `${endDate}T23:59:59Z`,
-        ),
-      db
-        .prepare(
-          `SELECT COUNT(*) AS n
-           FROM abandons_frais
-           WHERE group_id = ?
-             AND status NOT IN ('envoye_national', 'refuse')
-             AND date_depense >= ?
-             AND date_depense <= ?`,
-        )
-        .get<{ n: number }>(groupId, startDate, endDate),
+      lignesRembsNonTermines(db, groupId, bornesMois),
+      lignesAbandonsNonTermines(db, groupId, bornesMois),
     ]);
 
   const blockers: ClotureBlocker[] = [
@@ -120,14 +106,14 @@ export async function computeClotureReport(
     },
     {
       kind: 'remb_non_termine',
-      count: rembsNonTermine?.n ?? 0,
+      count: rembsNonTermine.length,
       href: '/remboursements?status=a_traiter',
       label: 'remboursement(s) non terminé(s)',
       hint: 'Valide ou refuse depuis la fiche.',
     },
     {
       kind: 'abandon_non_termine',
-      count: abandonsNonTermine?.n ?? 0,
+      count: abandonsNonTermine.length,
       href: '/abandons?status=a_traiter',
       label: 'abandon(s) non envoyé(s) au national',
       hint: 'Valide puis envoie au national.',
@@ -138,6 +124,157 @@ export async function computeClotureReport(
   const monthLabel = `${FRENCH_MONTHS[monthIdx]} ${year}`;
 
   return { year, month, monthLabel, blockers, totalBlocked };
+}
+
+// Remboursements / abandons que la clôture attend encore, sur des bornes
+// quelconques (mois ou exercice) : une seule définition SQL pour les deux.
+export async function lignesRembsNonTermines(
+  db: DbWrapper,
+  groupId: string,
+  bornes: BornesExercice,
+): Promise<LigneControle[]> {
+  const rows = await db
+    .prepare(
+      `SELECT id, demandeur, total_cents, date_depense, created_at, status
+         FROM remboursements
+        WHERE group_id = ?
+          AND status NOT IN ('termine', 'refuse')
+          AND COALESCE(date_depense, created_at) >= ?
+          AND COALESCE(date_depense, created_at) <= ?
+        ORDER BY COALESCE(date_depense, created_at), id`,
+    )
+    .all<{
+      id: string;
+      demandeur: string | null;
+      total_cents: number;
+      date_depense: string | null;
+      created_at: string | null;
+      status: string;
+    }>(groupId, bornes.debut, bornes.finInclusiveTs);
+  return rows.map((r) => ({
+    id: r.id,
+    date: r.date_depense ?? (r.created_at ? r.created_at.slice(0, 10) : null),
+    libelle: r.demandeur ?? '',
+    montantCents: r.total_cents,
+    detail: `statut ${r.status}`,
+  }));
+}
+
+export async function lignesAbandonsNonTermines(
+  db: DbWrapper,
+  groupId: string,
+  bornes: BornesExercice,
+): Promise<LigneControle[]> {
+  const rows = await db
+    .prepare(
+      `SELECT id, donateur, amount_cents, date_depense, status
+         FROM abandons_frais
+        WHERE group_id = ?
+          AND status NOT IN ('envoye_national', 'refuse')
+          AND date_depense >= ?
+          AND date_depense <= ?
+        ORDER BY date_depense, id`,
+    )
+    .all<{
+      id: string;
+      donateur: string | null;
+      amount_cents: number;
+      date_depense: string;
+      status: string;
+    }>(groupId, bornes.debut, bornes.fin);
+  return rows.map((r) => ({
+    id: r.id,
+    date: r.date_depense,
+    libelle: r.donateur ?? '',
+    montantCents: r.amount_cents,
+    detail: `statut ${r.status}`,
+  }));
+}
+
+export interface SectionClotureExercice {
+  cle:
+    | 'ecritures_non_rapprochees'
+    | 'ecritures_sans_justif'
+    | 'ecritures_brouillon'
+    | 'ecritures_non_envoyees_cw'
+    | 'remboursements_non_termines'
+    | 'abandons_non_termines'
+    | 'justifs_orphelins';
+  titre: string;
+  /** true quand la section a au moins un élément : elle empêche la clôture. */
+  bloque: boolean;
+  count: number;
+  elements: LigneControle[];
+}
+
+export interface ClotureExerciceReport {
+  exercice: string;
+  debut: string;
+  fin: string;
+  sections: SectionClotureExercice[];
+  totalBlocked: number;
+  cloturable: boolean;
+}
+
+// Checklist de fin d'exercice : les mêmes contrôles que la clôture mensuelle
+// et que l'export d'archive, appliqués aux bornes de l'exercice. Lecture pure.
+export async function computeClotureExercice(
+  groupId: string,
+  exercice: string,
+): Promise<ClotureExerciceReport> {
+  await ensureDepotsSchema();
+  const db = getDb();
+  const bornes = bornesPourExercice(exercice);
+
+  const [nonRapprochees, sansJustif, brouillons, miroir, rembs, abandons, orphelins] =
+    await Promise.all([
+      controleEcrituresNonRapprochees(db, groupId, bornes),
+      controleEcrituresSansJustif(db, groupId, bornes),
+      controleEcrituresBrouillon(db, groupId, bornes),
+      controleEcartsMiroir(db, groupId, bornes),
+      lignesRembsNonTermines(db, groupId, bornes),
+      lignesAbandonsNonTermines(db, groupId, bornes),
+      controleDepotsOrphelins(db, groupId, bornes),
+    ]);
+
+  // « Non envoyée à Comptaweb » = pas encore matérialisée côté CW, hors
+  // brouillons (déjà dans leur propre section : pas de double compte) et hors
+  // divergentes (elles existent dans CW, l'écart est un autre sujet).
+  const dejaCompte = new Set(brouillons.lignes.map((l) => l.id));
+  const nonEnvoyees = miroir[0].lignes.filter(
+    (l) => !dejaCompte.has(l.id) && l.detail !== 'statut divergent',
+  );
+
+  const section = (
+    cle: SectionClotureExercice['cle'],
+    titre: string,
+    elements: LigneControle[],
+  ): SectionClotureExercice => ({
+    cle,
+    titre,
+    bloque: elements.length > 0,
+    count: elements.length,
+    elements,
+  });
+
+  const sections = [
+    section('ecritures_non_rapprochees', nonRapprochees.titre, nonRapprochees.lignes),
+    section('ecritures_sans_justif', sansJustif.titre, sansJustif.lignes),
+    section('ecritures_brouillon', brouillons.titre, brouillons.lignes),
+    section('ecritures_non_envoyees_cw', 'Écritures non envoyées à Comptaweb', nonEnvoyees),
+    section('remboursements_non_termines', 'Remboursements non terminés', rembs),
+    section('abandons_non_termines', 'Abandons non envoyés au national', abandons),
+    section('justifs_orphelins', orphelins.titre, orphelins.lignes),
+  ];
+  const totalBlocked = sections.reduce((n, s) => n + s.count, 0);
+  return {
+    exercice,
+    debut: bornes.debut,
+    fin: bornes.fin,
+    sections,
+    totalBlocked,
+    cloturable: totalBlocked === 0,
+  };
 }
 
 function pad2(n: number): string {

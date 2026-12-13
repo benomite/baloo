@@ -25,6 +25,8 @@ export interface Controle {
     | 'depot_orphelin'
     | 'blob_manquant'
     | 'feuille_non_reproduite'
+    | 'ecriture_non_rapprochee'
+    | 'ecriture_brouillon'
     | 'ecart_miroir'
     | 'ecriture_divergente';
   titre: string;
@@ -157,6 +159,66 @@ export async function controleDepotsOrphelins(
       montantCents: r.amount_cents ?? 0,
       detail: `statut ${r.statut}`,
     })),
+  };
+}
+
+interface RowEcritureSimple {
+  id: string;
+  date_ecriture: string | null;
+  description: string | null;
+  amount_cents: number;
+}
+
+async function ecrituresOu(
+  db: DbWrapper,
+  groupId: string,
+  bornes: BornesExercice,
+  condition: string,
+): Promise<LigneControle[]> {
+  const rows = await db
+    .prepare(
+      `SELECT id, date_ecriture, description, amount_cents
+         FROM ecritures
+        WHERE group_id = ?
+          AND date_ecriture >= ?
+          AND date_ecriture <= ?
+          AND ${condition}
+        ORDER BY date_ecriture, id`,
+    )
+    .all<RowEcritureSimple>(groupId, bornes.debut, bornes.fin);
+  return rows.map((r) => ({
+    id: r.id,
+    date: r.date_ecriture,
+    libelle: r.description ?? '',
+    montantCents: r.amount_cents,
+    detail: null,
+  }));
+}
+
+// Écriture annoncée (créée par le MCP) qui attend toujours sa ligne bancaire :
+// le scan des lignes bancaires ne l'a pas rapprochée.
+export async function controleEcrituresNonRapprochees(
+  db: DbWrapper,
+  groupId: string,
+  bornes: BornesExercice,
+): Promise<Controle> {
+  return {
+    cle: 'ecriture_non_rapprochee',
+    titre: 'Écritures non rapprochées d’une ligne bancaire',
+    lignes: await ecrituresOu(db, groupId, bornes, 'attend_ligne_bancaire = 1'),
+  };
+}
+
+// Brouillon : écriture préparée, jamais validée.
+export async function controleEcrituresBrouillon(
+  db: DbWrapper,
+  groupId: string,
+  bornes: BornesExercice,
+): Promise<Controle> {
+  return {
+    cle: 'ecriture_brouillon',
+    titre: 'Écritures non validées (brouillon)',
+    lignes: await ecrituresOu(db, groupId, bornes, "status = 'draft'"),
   };
 }
 
