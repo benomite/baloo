@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { listEcritures, updateEcriture, batchUpdateEcritures } from '@/lib/services/ecritures';
+import { buildEcrituresCsv } from '@/lib/services/ecritures-export';
 import { ventilateDraft, VENTILATE_MESSAGES } from '@/lib/services/ecritures-ventilate';
 import { fusionnerBrouillons } from '@/lib/services/ecritures-fusion';
 import { ECRITURE_STATUSES, ECRITURE_TYPES, MODES_TRANSFERT, type EcritureStatus } from '@/lib/types';
@@ -88,6 +89,38 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
           },
         ],
       };
+    },
+  );
+
+  // ─── export_ecritures_csv ─────────────────────────────────────────────
+  //
+  // Parité app (GET /api/ecritures/export, ADR-038) : même fonction
+  // `buildEcrituresCsv`, mêmes colonnes, mêmes filtres. Le CSV est rendu en
+  // texte (BOM UTF-8 inclus), plafonné à 10 000 lignes comme l'app.
+  server.tool(
+    'export_ecritures_csv',
+    "Exporte les écritures en CSV (texte), identique à l'export de la page /ecritures : colonnes id, date, type, description, montant, unite, categorie, mode_paiement, activite, statut, numero_piece, comptaweb_id, justif_attendu, notes. Mêmes filtres que l'app ; plafonné à 10 000 lignes (affiner par période sinon).",
+    {
+      type: z.enum(ECRITURE_TYPES).optional(),
+      unite_id: z.string().optional(),
+      category_id: z.string().optional(),
+      carte_id: z.string().optional(),
+      mode_paiement_id: z.string().optional(),
+      month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+      date_debut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      date_fin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      status: ECRITURE_STATUS_ENUM.optional(),
+      search: z.string().optional(),
+      incomplete: z.boolean().optional().describe('Brouillons incomplets uniquement.'),
+      from_bank: z.boolean().optional().describe('Écritures issues d\'une ligne bancaire uniquement.'),
+    },
+    async (params) => {
+      const csv = await buildEcrituresCsv(ecritureCtx, {
+        ...params,
+        incomplete: params.incomplete === true,
+        from_bank: params.from_bank === true,
+      });
+      return { content: [{ type: 'text' as const, text: csv }] };
     },
   );
 
