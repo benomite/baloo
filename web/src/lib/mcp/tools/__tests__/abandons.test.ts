@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerAbandonTools } from '../abandons';
 
 const FAKE = {
@@ -67,7 +67,7 @@ describe('abandons tools (Vague 3 + parité MCP)', () => {
 
   it('list_abandons formate le montant', async () => {
     const r = await tools.list_abandons.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string; montant: string }>;
+    const parsed = parseItems<{ id: string; montant: string }>(r);
     expect(parsed[0].id).toBe('ABF-2026-001');
     expect(parsed[0].montant).toMatch(/42,50/);
   });

@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError, toolError } from '../errors';
+import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listRepartitions,
   createRepartition,
@@ -19,14 +20,15 @@ export function registerRepartitionsTools(server: McpServer, ctx: McpContext) {
     "Liste les répartitions budgétaires entre unités (transferts de budget d'une unité vers une autre, ou du groupe vers une unité).",
     {
       saison: z.string().regex(/^\d{4}-\d{4}$/).optional().describe("Filtre par saison (ex: '2025-2026')."),
+      ...PAGING_SHAPE,
     },
-    async ({ saison }) => {
+    async ({ saison, limit, offset }) => {
       const rows = await listRepartitions(repCtx, { saison });
-      const result = rows.map((r) => ({
+      const items = rows.map((r) => ({
         ...r,
         montant: formatAmount(r.montant_cents),
       }));
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+      return listResult(paginate(items, { limit, offset }));
     },
   );
 

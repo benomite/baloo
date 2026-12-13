@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, paginate, envelopeOfPage, listResult, lastSuccessfulSyncAt } from '../paging';
 import {
   listMouvementsCaisse,
   createMouvementCaisse,
@@ -73,8 +74,7 @@ export function registerCaisseTools(server: McpServer, ctx: McpContext) {
         .optional()
         .describe('Si true : ne renvoie que les mouvements pas encore dans Comptaweb (draft / pending).'),
       search: z.string().optional(),
-      limit: z.number().int().min(1).max(500).default(50),
-      offset: z.number().int().min(0).optional(),
+      ...PAGING_SHAPE,
     },
     async (params) => {
       const { status, pending_only, ...rest } = params;
@@ -93,20 +93,23 @@ export function registerCaisseTools(server: McpServer, ctx: McpContext) {
       }
 
       const data = await listMouvementsCaisse(caisseCtx, { ...rest, etats });
-      const result = {
-        solde_baloo: formatAmount(data.solde),
-        solde_comptaweb: soldeComptaweb,
-        ...(soldeComptawebErreur ? { solde_comptaweb_erreur: soldeComptawebErreur } : {}),
-        solde_caisse: formatAmount(data.solde),
-        total: data.total,
-        mouvements: data.mouvements.map((m) => ({
-          ...m,
-          montant: formatAmount(m.amount_cents),
-          solde_apres:
-            m.solde_apres_cents != null ? formatAmount(m.solde_apres_cents) : null,
-        })),
-      };
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+      const items = data.mouvements.map((m) => ({
+        ...m,
+        montant: formatAmount(m.amount_cents),
+        solde_apres: m.solde_apres_cents != null ? formatAmount(m.solde_apres_cents) : null,
+      }));
+      return listResult(
+        envelopeOfPage(items, data.total, rest, {
+          source: 'comptaweb_copy',
+          lastSyncAt: await lastSuccessfulSyncAt(ctx.groupId),
+        }),
+        {
+          solde_baloo: formatAmount(data.solde),
+          solde_comptaweb: soldeComptaweb,
+          ...(soldeComptawebErreur ? { solde_comptaweb_erreur: soldeComptawebErreur } : {}),
+          solde_caisse: formatAmount(data.solde),
+        },
+      );
     },
   );
 
@@ -185,10 +188,10 @@ export function registerCaisseTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'cw_list_caisses',
     'Liste les caisses du groupe côté Comptaweb (utile pour récupérer caisseId à passer à cw_sync_caisse).',
-    {},
-    async () => {
+    { ...PAGING_SHAPE },
+    async ({ limit, offset }) => {
       const caisses = await discoverCaisses();
-      return { content: [{ type: 'text' as const, text: JSON.stringify({ caisses }, null, 2) }] };
+      return listResult(paginate(caisses, { limit, offset }, { source: 'comptaweb_live' }));
     },
   );
 

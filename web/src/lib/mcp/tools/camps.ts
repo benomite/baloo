@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError, parseAmountArg, toolError } from '../errors';
+import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listCamps,
   createCamp,
@@ -26,11 +27,12 @@ export function registerCampsTools(server: McpServer, ctx: McpContext) {
     'Liste les camps du groupe (avec unité et activité Comptaweb associées).',
     {
       statut: z.enum(CAMP_STATUTS).optional().describe("Filtre par statut : 'preparation', 'en_cours' ou 'cloture'."),
+      ...PAGING_SHAPE,
     },
-    async ({ statut }) => {
+    async ({ statut, limit, offset }) => {
       const rows = await listCamps(campCtx);
       const filtered = statut ? rows.filter((c) => c.statut === statut) : rows;
-      return { content: [{ type: 'text' as const, text: JSON.stringify(filtered, null, 2) }] };
+      return listResult(paginate(filtered, { limit, offset }));
     },
   );
 
@@ -173,16 +175,19 @@ export function registerCampsTools(server: McpServer, ctx: McpContext) {
     "Liste les avances de trésorerie versées pour un camp, avec résumé (total versé, en circulation, consommé).",
     {
       camp_id: z.string().describe("ID du camp."),
+      ...PAGING_SHAPE,
     },
-    async ({ camp_id }) => {
+    async ({ camp_id, limit, offset }) => {
       const data = await listAvancesForCamp(campCtx, camp_id);
       if (!data) return notFoundError('Camp', camp_id, 'list_camps');
+      const items = data.avances.map((a) => ({
+        ...a,
+        montant: formatAmount(a.montant_cents),
+        montant_rendu: a.montant_rendu_cents != null ? formatAmount(a.montant_rendu_cents) : null,
+      }));
       const result = {
-        avances: data.avances.map((a) => ({
-          ...a,
-          montant: formatAmount(a.montant_cents),
-          montant_rendu: a.montant_rendu_cents != null ? formatAmount(a.montant_rendu_cents) : null,
-        })),
+        ...paginate(items, { limit, offset }),
+        // Le résumé porte sur toutes les avances du camp, pas sur la page.
         summary: {
           totalVerse: formatAmount(data.summary.totalVerseCents),
           enCirculation: formatAmount(data.summary.enCirculationCents),

@@ -63,10 +63,10 @@ describe('#62 critère 1 — list_mouvements_caisse : mêmes filtres que list_ec
     }
 
     const r = parseToolResult(await tools.list_mouvements_caisse.handler({ limit: 50 })) as {
-      mouvements: Array<Record<string, unknown>>;
+      items: Array<Record<string, unknown>>;
     };
     const etat = (id: string) =>
-      Object.values(r.mouvements.find((m) => m.id === id) ?? {}).filter((v) =>
+      Object.values(r.items.find((m) => m.id === id) ?? {}).filter((v) =>
         ['mirror', 'draft', 'pending', 'divergent'].includes(String(v)),
       );
     expect(etat('CAI-MIROIR')).toContain('mirror');
@@ -76,7 +76,7 @@ describe('#62 critère 1 — list_mouvements_caisse : mêmes filtres que list_ec
     // Filtre par état : seul le miroir ressort.
     const f = parseToolResult(
       await tools.list_mouvements_caisse.handler({ status: 'mirror', limit: 50 }),
-    ) as { mouvements: Array<{ id: string }> };
-    expect(f.mouvements.map((m) => m.id)).toEqual(['CAI-MIROIR']);
+    ) as { items: Array<{ id: string }> };
+    expect(f.items.map((m) => m.id)).toEqual(['CAI-MIROIR']);
   });
 });

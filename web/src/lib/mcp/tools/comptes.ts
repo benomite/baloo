@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError } from '../errors';
+import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listComptesBancaires,
   createCompteBancaire,
@@ -17,10 +18,10 @@ export function registerCompteTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'list_comptes_bancaires',
     'Liste les comptes bancaires du groupe (comptes courants, livrets, caisses).',
-    { statut: STATUT_ENUM.optional() },
+    { statut: STATUT_ENUM.optional(), ...PAGING_SHAPE },
     async (params) => {
       const rows = await listComptesBancaires({ groupId: ctx.groupId }, { statut: params.statut });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(rows, null, 2) }] };
+      return listResult(paginate(rows, params));
     },
   );
 

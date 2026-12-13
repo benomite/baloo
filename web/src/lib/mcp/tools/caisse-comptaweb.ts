@@ -8,6 +8,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, paginate, listResult, lastSuccessfulSyncAt } from '../paging';
 import {
   listMouvementsCaisseBalooOnly,
   pushMouvementCaisseToComptaweb,
@@ -33,13 +34,15 @@ export function registerCaisseComptawebTools(server: McpServer, ctx: McpContext)
   server.tool(
     'list_mouvements_caisse_baloo_only',
     "Liste les mouvements de caisse qui n'existent que dans Baloo : ni brouillon (draft / pending_sync), ni miroir d'une ligne de caisse Comptaweb, ni archivés. Chacun se résout par push_mouvement_caisse_comptaweb (l'envoyer à Comptaweb) ou rapprocher_mouvement_caisse_comptaweb (le lier à une ligne de caisse CW existante, cf. list_mouvements_caisse : comptaweb_ecriture_id). Les dépôts/retraits d'espèces se résolvent par leur brouillon bancaire (transfert interne) ou par rapprochement.",
-    {},
-    async () => {
+    { ...PAGING_SHAPE },
+    async ({ limit, offset }) => {
       const mouvements = await listMouvementsCaisseBalooOnly(caisseCtx);
-      return texte({
-        total: mouvements.length,
+      const envelope = paginate(mouvements.map(avecMontant), { limit, offset }, {
+        source: 'comptaweb_copy',
+        lastSyncAt: await lastSuccessfulSyncAt(ctx.groupId),
+      });
+      return listResult(envelope, {
         montant_total: formatAmount(mouvements.reduce((s, m) => s + m.amount_cents, 0)),
-        mouvements: mouvements.map(avecMontant),
       });
     },
   );

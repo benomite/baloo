@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError } from '../errors';
+import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import { listNotes, createNote, updateNote, deleteNote } from '@/lib/services/notes';
 
 export function registerNoteTools(server: McpServer, ctx: McpContext) {
@@ -13,13 +14,14 @@ export function registerNoteTools(server: McpServer, ctx: McpContext) {
     {
       topic: z.string().optional().describe("Filtre par thème (ex: 'comptes', 'asso', 'finances')"),
       user_only: z.boolean().optional().describe('Si vrai, ne renvoie que les notes appartenant au user courant'),
+      ...PAGING_SHAPE,
     },
     async (params) => {
       const rows = await listNotes(noteCtx, {
         topic: params.topic,
         user_only: params.user_only,
       });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(rows, null, 2) }] };
+      return listResult(paginate(rows, params));
     },
   );
 

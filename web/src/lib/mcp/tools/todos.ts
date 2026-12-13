@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError } from '../errors';
+import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listTodos,
   createTodo,
@@ -21,13 +22,14 @@ export function registerTodoTools(server: McpServer, ctx: McpContext) {
     {
       status: STATUS_ENUM.optional().describe("Filtre par statut. Si omis, renvoie tout sauf 'fait' et 'annule'."),
       include_fait: z.boolean().optional().describe('Inclure les tâches faites (par défaut non).'),
+      ...PAGING_SHAPE,
     },
     async (params) => {
       const rows = await listTodos(todoCtx, {
         status: params.status,
         include_fait: params.include_fait,
       });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(rows, null, 2) }] };
+      return listResult(paginate(rows, params));
     },
   );
 

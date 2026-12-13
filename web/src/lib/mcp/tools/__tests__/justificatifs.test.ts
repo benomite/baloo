@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseItems } from './test-helpers';
 import { registerJustificatifTools } from '../justificatifs';
 
 vi.mock('@/lib/services/justificatifs', () => ({
@@ -25,7 +25,7 @@ describe('justificatifs tool (Vague 3)', () => {
 
   it('list_justificatifs retourne un JSON parsable', async () => {
     const r = await tools.list_justificatifs.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string }>;
+    const parsed = parseItems<{ id: string }>(r);
     expect(parsed[0].id).toBe('JUS-001');
   });
 });

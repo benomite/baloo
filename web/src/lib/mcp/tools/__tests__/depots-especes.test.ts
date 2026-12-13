@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerDepotsEspecesTools } from '../depots-especes';
 
 const FAKE_DEPOT = {
@@ -45,7 +45,7 @@ describe('depots-especes tools (Vague 3)', () => {
 
   it('list_depots_especes formate le total et expose rapproche', async () => {
     const r = await tools.list_depots_especes.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string; total: string; rapproche: boolean }>;
+    const parsed = parseItems<{ id: string; total: string; rapproche: boolean }>(r);
     expect(parsed[0].id).toBe('DES-001');
     expect(parsed[0].total).toMatch(/250,00/);
     expect(parsed[0].rapproche).toBe(false);

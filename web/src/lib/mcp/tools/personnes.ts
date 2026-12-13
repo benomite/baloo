@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError } from '../errors';
+import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listPersonnes,
   createPersonne,
@@ -20,6 +21,7 @@ export function registerPersonneTools(server: McpServer, ctx: McpContext) {
       statut: STATUT_ENUM.optional(),
       role: z.string().optional().describe("Filtre par role_groupe (ex: 'co-rg', 'chef_unite')"),
       unite_id: z.string().optional(),
+      ...PAGING_SHAPE,
     },
     async (params) => {
       const rows = await listPersonnes(
@@ -30,7 +32,7 @@ export function registerPersonneTools(server: McpServer, ctx: McpContext) {
           unite_id: params.unite_id,
         },
       );
-      return { content: [{ type: 'text' as const, text: JSON.stringify(rows, null, 2) }] };
+      return listResult(paginate(rows, params));
     },
   );
 
