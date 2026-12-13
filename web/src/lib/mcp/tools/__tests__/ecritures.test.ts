@@ -61,11 +61,24 @@ describe('ecritures tools (Vague 4 — étendus)', () => {
 
   // ─── list_ecritures étendu ─────────────────────────────────────────────
 
-  it('list_ecritures retourne {ecritures, total}', async () => {
+  it('list_ecritures retourne l’enveloppe commune (items, total, limit, offset, has_more, fraîcheur)', async () => {
     const r = await tools.list_ecritures.handler({});
-    const parsed = parseToolResult(r) as { ecritures: Array<{ id: string }>; total: number };
-    expect(parsed.ecritures[0].id).toBe('DEP-2026-001');
+    const parsed = parseToolResult(r) as {
+      items: Array<{ id: string }>;
+      total: number;
+      limit: number;
+      offset: number;
+      has_more: boolean;
+      source: string;
+      last_sync_at: string | null;
+    };
+    expect(parsed.items[0].id).toBe('DEP-2026-001');
     expect(parsed.total).toBe(1);
+    expect(parsed.limit).toBe(50);
+    expect(parsed.offset).toBe(0);
+    expect(parsed.has_more).toBe(false);
+    expect(parsed.source).toBe('comptaweb_copy');
+    expect(parsed).toHaveProperty('last_sync_at');
   });
 
   it('list_ecritures accepte status string ou array', async () => {
@@ -100,12 +113,12 @@ describe('ecritures tools (Vague 4 — étendus)', () => {
 
   it('list_ecritures filtre par comptaweb_ecriture_id (post-filter)', async () => {
     const r = await tools.list_ecritures.handler({ comptaweb_ecriture_id: 12345 });
-    const parsed = parseToolResult(r) as { ecritures: Array<{ id: string }>; total: number };
-    expect(parsed.ecritures).toHaveLength(1);
+    const parsed = parseToolResult(r) as { items: Array<{ id: string }>; total: number };
+    expect(parsed.items).toHaveLength(1);
 
     const r2 = await tools.list_ecritures.handler({ comptaweb_ecriture_id: 99999 });
-    const parsed2 = parseToolResult(r2) as { ecritures: Array<unknown>; total: number };
-    expect(parsed2.ecritures).toHaveLength(0);
+    const parsed2 = parseToolResult(r2) as { items: Array<unknown>; total: number };
+    expect(parsed2.items).toHaveLength(0);
   });
 
   // ─── update_ecriture ───────────────────────────────────────────────────

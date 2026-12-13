@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, FETCH_ALL, paginate, listResult } from '../paging';
 import { listDepotsCheques, createDepotCheques } from '@/lib/services/cheques';
 import { formatAmount, parseAmount } from '@/lib/format';
 
@@ -11,16 +12,16 @@ export function registerChequesTools(server: McpServer, ctx: McpContext) {
     {
       type_depot: z.enum(['banque', 'ancv']).optional(),
       confirmation_status: z.enum(['en_attente', 'confirme']).optional(),
-      limit: z.number().int().min(1).max(500).default(50),
+      ...PAGING_SHAPE,
     },
-    async (params) => {
-      const rows = await listDepotsCheques({ groupId: ctx.groupId }, params);
-      const result = rows.map((r) => ({
+    async ({ limit, offset, ...filters }) => {
+      const rows = await listDepotsCheques({ groupId: ctx.groupId }, { ...filters, limit: FETCH_ALL });
+      const items = rows.map((r) => ({
         ...r,
         total: formatAmount(r.total_amount_cents),
         detail_cheques: r.detail_cheques ? JSON.parse(r.detail_cheques) : null,
       }));
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+      return listResult(paginate(items, { limit, offset }));
     },
   );
 
