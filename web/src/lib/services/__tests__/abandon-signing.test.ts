@@ -281,6 +281,10 @@ describe('un abandon refusé est corrigé et renvoyé par son demandeur (#145)',
     expect(r).toEqual({ ok: true });
     expect((await getAbandon({ groupId: 'g' }, a.id))?.status).toBe('a_traiter');
     expect((await listAbandonHistorique(a.id)).map((h) => h.evenement)).toEqual(['refuse', 'reouvert']);
+
+    // La validation d'avant le refus est périmée (gardée pour l'audit) : seule la signature du demandeur compte.
+    expect((await listSignatures('abandon', a.id)).map((s) => s.signer_role)).toEqual(['demandeur']);
+    expect(await listSignatures('abandon', a.id, db, { includeSuperseded: true })).toHaveLength(2);
   });
 
   it('le demandeur renvoie son refus depuis le MCP (update_abandon), un tiers est refusé', async () => {

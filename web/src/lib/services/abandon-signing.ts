@@ -20,7 +20,13 @@ import {
   type CreateAbandonInput,
   type EditAbandonInput,
 } from './abandons';
-import { listSignatures, signDocument, supersedeSignatures, type SignerRole } from './signatures';
+import {
+  listSignatures,
+  signDocument,
+  supersedeSignatures,
+  supersedeSignaturesExcept,
+  type SignerRole,
+} from './signatures';
 import { attachJustificatif } from './justificatifs';
 import { renderFeuilleAbandonPdf } from '../pdf/feuille-abandon';
 import { logError } from '../log';
@@ -131,6 +137,32 @@ export async function signAndRefreshAbandonPdf(input: SignAbandonInput): Promise
       entity_type: 'abandon_feuille',
       entity_id: input.abandonId,
       filename: `feuille-abandon-${input.abandonId}.pdf`,
+      content: pdf,
+      mime_type: 'application/pdf',
+    },
+  );
+}
+
+// Réouverture d'un refus par un validateur : la validation d'avant le refus ne
+// vaut plus (périmée, gardée pour l'audit), la signature du donateur reste, et
+// la feuille est régénérée sans l'encart de validation.
+export async function expireValidationSignaturesAndRefresh(
+  groupId: string,
+  abandonId: string,
+): Promise<void> {
+  const n = await supersedeSignaturesExcept(ABANDON_DOCUMENT_TYPE, abandonId, ['demandeur']);
+  if (n === 0) return;
+  const pdf = await renderFeuilleAbandonCourante({
+    groupId,
+    abandonId,
+    generatedAt: new Date().toISOString().slice(0, 10),
+  });
+  await attachJustificatif(
+    { groupId },
+    {
+      entity_type: 'abandon_feuille',
+      entity_id: abandonId,
+      filename: `feuille-abandon-${abandonId}.pdf`,
       content: pdf,
       mime_type: 'application/pdf',
     },

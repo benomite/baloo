@@ -73,6 +73,11 @@ export default async function MesDepotsPage({
                     {d.date_estimee ?? d.created_at.slice(0, 10)}
                     {d.unite_code ? ` · ${d.unite_code}` : ''}
                   </div>
+                  {d.statut === 'rejete' && (
+                    <div className="mt-0.5 text-[12px] text-destructive truncate">
+                      Rejeté{d.motif_rejet ? ` : ${d.motif_rejet}` : ''} — à corriger et resoumettre
+                    </div>
+                  )}
                 </div>
                 <DepotStatutBadge statut={d.statut} />
                 {d.amount_cents !== null && (

@@ -91,6 +91,7 @@ export const PARITY: Record<string, ParityEntry> = {
   createDepot: { exception: UPLOAD },
   rejectDepot: { mcp: 'reject_depot' },
   updateDepot: { mcp: 'update_depot' },
+  resubmitDepot: { mcp: 'reopen_depot' },
   attachDepotToEcriture: { mcp: 'inbox_link' },
   attachDepotToRemboursement: { mcp: 'attach_depot_to_remboursement' },
   attachDepotFromEcriture: { mcp: 'inbox_link' },

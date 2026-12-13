@@ -11,14 +11,17 @@ import { justifUrl } from '@/lib/justif-url';
 import { isAdminRole } from '@/components/layout/nav-config';
 import {
   canEditDepot,
+  canResubmitDepot,
   canViewDepot,
   getDepot,
+  listRejetsDepot,
   splitJustifPaths,
 } from '@/lib/services/depots';
 
 interface SearchParams {
   error?: string;
   updated?: string;
+  resubmitted?: string;
 }
 
 export default async function DepotDetailPage({
@@ -37,7 +40,9 @@ export default async function DepotDetailPage({
   const actor = { userId: ctx.userId, isAdmin: isAdminRole(ctx.role) };
   const isOwner = depot.submitted_by_user_id === ctx.userId;
   if (!canViewDepot(depot, actor)) notFound();
-  const canEdit = canEditDepot(depot, actor);
+  const canResubmit = canResubmitDepot(depot, actor);
+  const canEdit = canEditDepot(depot, actor) || canResubmit;
+  const rejets = await listRejetsDepot({ groupId: ctx.groupId }, id);
   const paths = splitJustifPaths(depot.justif_paths);
 
   const rows: [string, React.ReactNode][] = [
@@ -61,7 +66,7 @@ export default async function DepotDetailPage({
             <Link href={`/depots/${depot.id}/edit`}>
               <Button>
                 <Pencil size={14} strokeWidth={2} />
-                Modifier
+                {canResubmit ? 'Corriger et resoumettre' : 'Modifier'}
               </Button>
             </Link>
           ) : undefined
@@ -76,6 +81,11 @@ export default async function DepotDetailPage({
       {sp.updated && (
         <Alert variant="success" className="mb-4">
           Dépôt modifié.
+        </Alert>
+      )}
+      {sp.resubmitted && (
+        <Alert variant="success" className="mb-4">
+          Dépôt resoumis : la trésorerie a été prévenue.
         </Alert>
       )}
       {depot.statut === 'rejete' && (
@@ -120,6 +130,22 @@ export default async function DepotDetailPage({
           </div>
         )}
       </div>
+
+      {rejets.length > 0 && (
+        <div className="mt-4 rounded-xl border border-border-soft bg-bg-elevated p-4">
+          <h2 className="text-[13px] font-semibold text-fg mb-2">Historique des rejets</h2>
+          <ul className="space-y-1.5 text-[13px]">
+            {rejets.map((r) => (
+              <li key={r.id} className="text-fg">
+                <span className="text-fg-muted tabular-nums">
+                  rejeté le {(r.rejete_le ?? '').slice(0, 10) || '—'}, resoumis le {r.resoumis_le.slice(0, 10)}
+                </span>{' '}
+                : {r.motif || 'motif non précisé'}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

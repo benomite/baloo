@@ -9,7 +9,11 @@ import {
   type Abandon,
   type AbandonStatus,
 } from './abandons';
-import { signAndRefreshAbandonPdf, type ClientMeta } from './abandon-signing';
+import {
+  expireValidationSignaturesAndRefresh,
+  signAndRefreshAbandonPdf,
+  type ClientMeta,
+} from './abandon-signing';
 import { notifierAbandonSuite } from './demande-notifications';
 import { currentTimestamp } from '../ids';
 import { logError } from '../log';
@@ -109,6 +113,15 @@ export async function applyAbandonTransition(
       motif: targetStatus === 'refuse' ? motif : current.motif_refus,
       acteurUserId: ctx.userId,
     });
+  }
+
+  // Réouverture : la validation d'avant le refus est périmée, la feuille régénérée.
+  if (updated && targetStatus === 'a_traiter') {
+    try {
+      await expireValidationSignaturesAndRefresh(ctx.groupId, id);
+    } catch (err) {
+      logError('abandons', 'Péremption des validations à la réouverture échouée', err);
+    }
   }
 
   // 6. Signature du validateur (best-effort)
