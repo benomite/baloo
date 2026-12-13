@@ -393,6 +393,18 @@ describe('après fusion : une seule ligne dans le journal et les totaux', () => 
     expect((await row('ECR-1'))?.category_id).toBe('CAT-Y');
   });
 
+  it('en lot, une écriture Comptaweb est ignorée en entier : justif_attendu non appliqué, avec la bonne raison', async () => {
+    await insert({ id: 'ECR-M', amount: 1000, status: 'mirror', cwId: 888 });
+    const batch = await batchUpdateEcritures(ctx, ['ECR-1', 'ECR-M'], { justif_attendu: 0 });
+    const m = batch.entries?.find((e) => e.id === 'ECR-M');
+    expect(m?.applied).toEqual([]);
+    expect(m?.not_applied).toHaveLength(1);
+    expect(m?.not_applied[0].field).toBe('justif_attendu');
+    expect(m?.not_applied[0].reason).toContain('update_ecriture');
+    expect(m?.not_applied[0].reason).not.toContain('modifie-la dans Comptaweb');
+    expect(batch.entries?.find((e) => e.id === 'ECR-1')?.applied).toEqual(['justif_attendu']);
+  });
+
   it('un absorbé ne peut pas être fusionné à nouveau', async () => {
     await insert({ id: 'ECR-3', amount: 2500 });
     const res = await fusionnerBrouillons(ctx, { cibleId: 'ECR-3', absorbesIds: ['ECR-2'] }, testDb);

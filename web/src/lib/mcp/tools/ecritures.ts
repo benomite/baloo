@@ -264,7 +264,7 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
     [
       "Met à jour en masse un lot d'écritures (imputation : catégorie, unité, activité, mode de paiement, carte, justif_attendu).",
       'Seules les écritures modifiables (draft / pending_cw / pending_sync) sont affectées ;',
-      'sur une écriture déjà dans Comptaweb (mirror / divergent) seul justif_attendu s\'applique ; la réponse détaille par écriture (`entries`)',
+      'une écriture déjà dans Comptaweb (mirror / divergent) est ignorée en entier, justif_attendu compris (utiliser update_ecriture pour celui-ci) ; la réponse détaille par écriture (`entries`)',
       'les champs appliqués et ceux non appliqués avec la raison. Si rien n\'a pu être appliqué nulle part, l\'appel est une erreur.',
       'Pas de push Comptaweb — identique à update_ecriture, mais sur plusieurs écritures à la fois.',
     ].join(' '),

@@ -575,7 +575,20 @@ export async function batchUpdateEcritures(
     if (editableIds.has(id)) return { id, applied: [...requested], not_applied: [] };
     const row = byId.get(id);
     const reason = row ? (lockReason(row.status) ?? 'écriture non modifiable') : 'écriture introuvable';
-    return { id, applied: [], not_applied: requested.map((field) => ({ field, reason })) };
+    // Le batch ignore l'écriture en entier, y compris justif_attendu (que
+    // update_ecriture, lui, applique sur une écriture Comptaweb).
+    const justifReason =
+      row && isMirrorStatus(row.status)
+        ? "l'écriture est dans Comptaweb : le lot l'ignore en entier ; modifie justif_attendu avec update_ecriture"
+        : reason;
+    return {
+      id,
+      applied: [],
+      not_applied: requested.map((field) => ({
+        field,
+        reason: field === 'justif_attendu' ? justifReason : reason,
+      })),
+    };
   });
   if (editable.length === 0) return { updated: 0, skipped, entries };
 
