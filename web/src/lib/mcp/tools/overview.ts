@@ -13,7 +13,7 @@ function exerciceValide(s: string): boolean {
 export function registerOverviewTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'vue_ensemble',
-    "Vue d'ensemble de la trésorerie d'UN exercice (sept → août) : totaux dépenses / recettes / solde, ventilation par unité et par catégorie, remboursements en attente, alertes, dernier import. Ne détaille pas le solde de chaque compte bancaire. Exercice courant par défaut ; la réponse indique l'exercice couvert (`exercice`).",
+    "Vue d'ensemble de la trésorerie d'UN exercice (sept → août) : totaux dépenses / recettes / solde, ventilation par unité et par catégorie, remboursements en attente, alertes, dernier import. Ne détaille pas le solde de chaque compte bancaire. Exercice courant par défaut ; la réponse indique l'exercice couvert (`exercice`). JSON non paginé, calculé à cet appel sur la base Baloo : les écritures miroir sont celles du dernier sync_run (la date du dernier import figure dans la réponse) ; aucun appel Comptaweb ; lecture seule. Erreur si `exercice` n'est pas de la forme YYYY-YYYY avec des années consécutives.",
     {
       exercice: z
         .string()

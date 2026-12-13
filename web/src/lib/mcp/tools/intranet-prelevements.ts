@@ -15,7 +15,7 @@ import { withAutoReLogin, listRapprochementBancaire } from '@/lib/comptaweb';
 export function registerIntranetPrelevementsTools(server: McpServer, ctx?: McpContext) {
   server.tool(
     'intranet_prelevements_national',
-    "Lit dans l'Intranet SGDF (Comptabilité > Journal structure) les prélèvements du national sur le compte du groupe (cotisations, compte 6586) et leurs annulations, sur une période. Retourne date, libellé, montant en centimes (annulation = crédit, négatif), référence Intranet, et le total. Lecture seule : n'écrit rien dans l'Intranet, ne stocke rien dans Baloo.",
+    "Lit dans l'Intranet SGDF (Comptabilité > Journal structure) les prélèvements du national sur le compte du groupe (cotisations, compte 6586) et leurs annulations, sur une période. Retourne date, libellé, montant en centimes (annulation = crédit, négatif), référence Intranet, et le total. Lecture seule : n'écrit rien dans l'Intranet, ne stocke rien dans Baloo. Lu EN DIRECT dans l'Intranet à chaque appel (lent, pas de cache) ; non paginé ; aucun appel Comptaweb. En erreur (isError) : { erreur }.",
     {
       date_debut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Début de période (YYYY-MM-DD)'),
       date_fin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Fin de période (YYYY-MM-DD)'),
@@ -34,7 +34,7 @@ export function registerIntranetPrelevementsTools(server: McpServer, ctx?: McpCo
   // #116 — rapprochement avec la banque. Lecture seule des deux côtés.
   server.tool(
     'rapprocher_prelevements_national',
-    "Rapproche les prélèvements du national lus dans l'Intranet (Journal structure) avec les lignes bancaires du groupe (lignes Comptaweb non rapprochées + lignes déjà liées à une écriture Baloo) : même montant, date la plus proche (±4 jours), libellé en cas d'égalité ; une ligne bancaire n'est jamais prise deux fois, une annulation (crédit) se rapproche d'un crédit. Retourne trois listes : paires rapprochées, débits bancaires sans ligne Intranet, lignes Intranet sans débit bancaire. Lecture seule : n'écrit rien dans l'Intranet ni dans Comptaweb.",
+    "Rapproche les prélèvements du national lus dans l'Intranet (Journal structure) avec les lignes bancaires du groupe (lignes Comptaweb non rapprochées + lignes déjà liées à une écriture Baloo) : même montant, date la plus proche (±4 jours), libellé en cas d'égalité ; une ligne bancaire n'est jamais prise deux fois, une annulation (crédit) se rapproche d'un crédit. Retourne trois listes : paires rapprochées, débits bancaires sans ligne Intranet, lignes Intranet sans débit bancaire. Lecture seule : n'écrit rien dans l'Intranet ni dans Comptaweb. APPELLE Comptaweb EN DIRECT à chaque appel (lecture de la page de rapprochement bancaire, pour les lignes non rapprochées) et l'Intranet en direct (lent, pas de cache) ; les lignes déjà liées sont lues dans la base Baloo. Non paginé. En erreur (isError) : { erreur } (ex. Comptaweb ou Intranet injoignable).",
     {
       date_debut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Début de période (YYYY-MM-DD)'),
       date_fin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Fin de période (YYYY-MM-DD)'),

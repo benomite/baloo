@@ -11,7 +11,7 @@ import { computeClotureReport, previousMonth } from '@/lib/services/cloture';
 export function registerClotureTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'cloture_mois',
-    "Contrôle de clôture mensuelle (page /cloture) : écritures sans justificatif, justificatifs orphelins, remboursements non terminés, abandons non envoyés au national, pour un mois donné. `cloturable` = true quand plus rien ne bloque côté Baloo. Lecture seule.",
+    "Contrôle de clôture mensuelle (page /cloture) : écritures sans justificatif, justificatifs orphelins, remboursements non terminés, abandons non envoyés au national, pour un mois donné. `cloturable` = true quand plus rien ne bloque côté Baloo. Réservé aux trésoriers / RG. Renvoie le rapport JSON (une section par contrôle, avec ses éléments bloquants, `totalBlocked`, `cloturable`), non paginé, calculé à cet appel sur la base Baloo ; aucun appel Comptaweb (la clôture effective se fait dans Comptaweb) ; lecture seule.",
     {
       mois: z
         .string()

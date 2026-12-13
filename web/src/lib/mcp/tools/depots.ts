@@ -13,8 +13,8 @@ import {
 import { parseAmount } from '@/lib/format';
 
 // Parité MCP ↔ app (ADR-038) pour les dépôts de justificatifs : mêmes
-// services et mêmes rôles que `lib/actions/depots.ts`. Le rejet n'envoie
-// aucun email dans l'app (motif stocké dans `motif_rejet`) : idem ici.
+// services et mêmes rôles que `lib/actions/depots.ts`. Le rejet et le
+// rattachement préviennent le déposeur par email (services/demande-notifications) : idem ici.
 const ADMIN_ROLES = ['tresorier', 'RG'];
 const SUBMIT_ROLES = ['tresorier', 'RG', 'chef', 'membre', 'equipier', 'parent'];
 
@@ -29,7 +29,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'reject_depot',
-    'Rejette un dépôt de justificatif « à traiter ». Motif obligatoire (stocké dans motif_rejet, comme dans l’app). Trésorier / RG uniquement.',
+    'Rejette un dépôt de justificatif « à traiter ». Motif obligatoire (stocké dans motif_rejet, comme dans l’app). Trésorier / RG uniquement. Écrit dans Baloo (statut « rejeté ») et envoie un email au déposeur avec le motif, sauf s’il a lui-même rejeté son dépôt (envoi best-effort : un échec d’envoi est loggé, le rejet reste enregistré) ; aucun appel Comptaweb. Renvoie { ok: true, depot } ; erreur (isError) si le dépôt n’est pas « à traiter ».',
     {
       depot_id: z.string(),
       motif: z.string().describe('Motif du rejet (obligatoire)'),
@@ -50,7 +50,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_depot',
-    'Modifie un dépôt « à traiter » (titre, description, imputation, montant…). Trésorier / RG : tout dépôt ; autres rôles : leurs propres dépôts, sans l’imputation (réservée trésorier / RG). Seuls les champs fournis changent (null = effacer). Ne touche ni au statut ni aux liens.',
+    'Modifie un dépôt « à traiter » (titre, description, imputation, montant…). Trésorier / RG : tout dépôt ; autres rôles : leurs propres dépôts, sans l’imputation (réservée trésorier / RG). `titre` est toujours obligatoire ; pour les autres champs, seuls ceux fournis changent (null = effacer). Ne touche ni au statut ni aux liens. Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie { ok: true, depot } ; erreur (isError) si le dépôt est introuvable ou non modifiable.',
     {
       depot_id: z.string(),
       titre: z.string().describe('Titre (obligatoire)'),
@@ -124,7 +124,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'attach_depot_to_remboursement',
-    'Rattache un dépôt « à traiter » à une demande de remboursement (ses fichiers deviennent des justifs de la demande). Refusé si la demande est terminée ou refusée. Trésorier / RG uniquement.',
+    'Rattache un dépôt « à traiter » à une demande de remboursement (ses fichiers deviennent des justifs de la demande). Refusé si la demande est terminée ou refusée. Trésorier / RG uniquement. Écrit dans Baloo et envoie un email au déposeur pour le prévenir du rattachement, sauf s’il est lui-même l’auteur de l’action (best-effort : un échec d’envoi est loggé) ; aucun appel Comptaweb. Renvoie { ok: true, depot } ; erreur (isError) si le rattachement est refusé.',
     {
       depot_id: z.string(),
       remboursement_id: z.string(),
@@ -149,7 +149,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'share_depot_to_ecriture',
-    'Partage le justif d’un dépôt DÉJÀ rattaché vers une autre écriture (paiement scindé). Additif : n’altère ni le dépôt ni son écriture principale. Trésorier / RG uniquement.',
+    'Partage le justif d’un dépôt DÉJÀ rattaché vers une autre écriture (paiement scindé). Additif : n’altère ni le dépôt ni son écriture principale. Trésorier / RG uniquement. Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie { ok: true, copied } (nombre de justifs copiés) ; erreur (isError) si le dépôt n’est pas rattaché.',
     {
       depot_id: z.string(),
       ecriture_id: z.string().describe('Écriture qui reçoit une copie du justif'),

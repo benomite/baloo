@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
-import { PAGING_SHAPE, paginate, envelopeOfPage, listResult, lastSuccessfulSyncAt } from '../paging';
+import { PAGING_SHAPE, paginate, envelopeOfPage, listResult, lastSuccessfulSyncAt, docListe } from '../paging';
 import {
   listMouvementsCaisse,
   createMouvementCaisse,
@@ -50,11 +50,18 @@ export function registerCaisseTools(server: McpServer, ctx: McpContext) {
     'list_mouvements_caisse',
     [
       'Liste les mouvements de caisse (espèces), filtrables comme list_ecritures : période (date_debut, date_fin,',
-      'month), catégorie, unité, activité, type, état, ID Comptaweb, recherche libre, pagination (limit, offset).',
+      'month), catégorie, unité, activité, type, état, ID Comptaweb, recherche libre.',
+      'ATTENTION : à CHAQUE appel, ce tool relit la caisse dans Comptaweb en direct (login + scraping, lent) et',
+      'met à jour les mouvements miroirs de Baloo avant de répondre — ce n\'est donc pas une lecture purement locale.',
+      'Si Comptaweb est injoignable, la liste (copie locale) est quand même renvoyée, avec `solde_comptaweb` = null et',
+      "`solde_comptaweb_erreur` (le message d'erreur).",
       'Chaque mouvement porte `etat` : mirror (présent dans Comptaweb), draft (saisie Baloo en préparation),',
       'pending (déposé / rapproché, attend de remonter de Comptaweb) ou divergent. `status` filtre sur cet état',
       '(valeur ou liste) ; `pending_only` = draft + pending. Le résultat donne le solde de caisse Baloo',
-      '(`solde_baloo`) à côté du solde Comptaweb (`solde_comptaweb`), après une sync caisse depuis Comptaweb.',
+      '(`solde_baloo`, alias `solde_caisse`) à côté du solde Comptaweb (`solde_comptaweb`, lu à cet appel).',
+      "Chaque item : le mouvement (id, date, description, nature, unité, activité, etat, comptaweb_ecriture_id…)",
+      'avec `montant` formaté et `solde_apres`.',
+      docListe('comptaweb_copy', { appelleComptaweb: true }),
     ].join(' '),
     {
       date_debut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -128,7 +135,8 @@ export function registerCaisseTools(server: McpServer, ctx: McpContext) {
       "Sur un mouvement miroir (etat 'mirror', présent dans Comptaweb), le titre, la catégorie, l'unité et",
       "l'activité sont tenus par Comptaweb : les changer est refusé (le message nomme le champ) et rien n'est",
       'modifié ; seules les notes restent modifiables. Pour corriger un miroir, modifie-le dans Comptaweb.',
-      'Pour joindre une pièce, utilise attach_justificatif_mouvement_caisse.',
+      'Pour joindre une pièce, utilise attach_justificatif_mouvement_caisse. Renvoie { ok: true, mouvement } ;',
+      'erreur si le mouvement est introuvable.',
     ].join(' '),
     {
       id: z.string().describe('ID du mouvement de caisse (ex: CAI-2026-012)'),
@@ -164,6 +172,8 @@ export function registerCaisseTools(server: McpServer, ctx: McpContext) {
       "Le fichier transite par la requête MCP : au-delà d'environ 4 Mo, la plateforme le refuse — dépose-le alors via l'app.",
       'Possible aussi sur un mouvement miroir. Les pièces jointes se relisent via',
       "list_justificatifs(entity_type='mouvement_caisse', entity_id=<id>).",
+      'Écrit dans Baloo uniquement (fichier + ligne de justificatif), aucun appel Comptaweb.',
+      'Renvoie { ok: true, justificatif } ; erreur si le mouvement est inconnu ou le fichier refusé.',
     ].join(' '),
     {
       mouvement_id: z.string().describe('ID du mouvement de caisse'),
@@ -187,7 +197,7 @@ export function registerCaisseTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'cw_list_caisses',
-    'Liste les caisses du groupe côté Comptaweb (utile pour récupérer caisseId à passer à cw_sync_caisse).',
+    `Liste les caisses du groupe telles que Comptaweb les expose (utile pour récupérer caisseId à passer à cw_sync_caisse). ${docListe('comptaweb_live')}`,
     { ...PAGING_SHAPE },
     async ({ limit, offset }) => {
       const caisses = await discoverCaisses();
@@ -197,7 +207,7 @@ export function registerCaisseTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'cw_sync_caisse',
-    "Synchronise les mouvements de caisse depuis Comptaweb vers Baloo (pull). sync_run le fait déjà à chaque cycle : cet outil sert à cibler une autre caisse (caisse_id). Idempotent : ne crée pas de doublon (matching par comptaweb_ecriture_id, fallback numero_piece+date+montant). Si caisse_id est omis, prend la première caisse active.",
+    "Synchronise les mouvements de caisse depuis Comptaweb vers Baloo (pull). sync_run le fait déjà à chaque cycle : cet outil sert à cibler une autre caisse (caisse_id). Idempotent : ne crée pas de doublon (matching par comptaweb_ecriture_id, fallback numero_piece+date+montant). Si caisse_id est omis, prend la première caisse active. APPELLE Comptaweb en direct (login + scraping de la caisse, lent) et écrit dans Baloo (mouvements miroirs) ; n'écrit rien dans Comptaweb. Renvoie { caisseId, libelle, solde_comptaweb, solde_baloo, stats: { pulled, inserted, matched_by_cw_id, matched_by_fallback, unchanged } } ; erreur si Comptaweb est injoignable.",
     {
       caisse_id: z
         .number()
@@ -234,7 +244,7 @@ export function registerCaisseTools(server: McpServer, ctx: McpContext) {
   // ligne CW (cf. services/caisse-comptaweb).
   server.tool(
     'create_mouvement_caisse',
-    "Crée un brouillon de mouvement de caisse (entrée ou sortie d'espèces) destiné à Comptaweb, statut 'draft'. Comme un brouillon bancaire, il doit porter nature (category_id), unité et activité pour être envoyé : compléter via update_mouvement_caisse, prévisualiser puis envoyer via push_mouvement_caisse_comptaweb. Le sync_run suivant le reconnaît comme la ligne de caisse Comptaweb.",
+    "Crée un brouillon de mouvement de caisse (entrée ou sortie d'espèces) destiné à Comptaweb, statut 'draft'. Comme un brouillon bancaire, il doit porter nature (category_id), unité et activité pour être envoyé : compléter via update_mouvement_caisse, prévisualiser puis envoyer via push_mouvement_caisse_comptaweb. Le sync_run suivant le reconnaît comme la ligne de caisse Comptaweb. Écrit dans Baloo uniquement ici, aucun appel Comptaweb (l'envoi est un tool à part). Renvoie le mouvement créé en JSON (id CAI-…, etat, `montant`, `solde_apres`). Pour un chef d'unité, l'unité est celle de son périmètre.",
     {
       date_mouvement: z.string().describe('Date du mouvement (YYYY-MM-DD)'),
       description: z.string().describe('Description'),

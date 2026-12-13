@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpContext } from '../auth';
-import { PAGING_SHAPE, paginate, listResult } from '../paging';
+import { PAGING_SHAPE, paginate, listResult, docListe } from '../paging';
 import {
   withAutoReLogin,
   listRapprochementBancaire,
@@ -19,7 +19,7 @@ export function registerComptawebClientTools(server: McpServer, _ctx: McpContext
 
   server.tool(
     'cw_list_rapprochement_bancaire',
-    "Lit la page de rapprochement bancaire de Comptaweb et renvoie les écritures comptables non rapprochées et les écritures bancaires non rapprochées (avec leurs sous-lignes DSP2). Nécessite un cookie de session valide côté serveur webapp.",
+    `Lit la page de rapprochement bancaire de Comptaweb et renvoie les écritures comptables non rapprochées et les écritures bancaires non rapprochées (avec leurs sous-lignes DSP2). Se reconnecte automatiquement à Comptaweb si la session a expiré ; erreur si Comptaweb est injoignable. Lecture seule, n'écrit rien. Items = les écritures bancaires (id, date_operation, intitule, montant, sous_lignes) ; à côté : compte { id, libelle }, ecritures_comptables_non_rapprochees (id, date_ecriture, type, intitule, devise, montant, numero_piece, mode_transaction, tiers), ecritures_comptables_total, ecritures_comptables_has_more — la même fenêtre limit / offset s'applique aux deux listes. ${docListe('comptaweb_live')}`,
     { ...PAGING_SHAPE },
     async ({ limit, offset }) => {
       const data = await withAutoReLogin((cfg) => listRapprochementBancaire(cfg));
@@ -61,7 +61,7 @@ export function registerComptawebClientTools(server: McpServer, _ctx: McpContext
 
   server.tool(
     'cw_referentiels_creer_ecriture',
-    "Renvoie les référentiels nécessaires pour créer une écriture dans Comptaweb (devises, modes de transaction, comptes, tiers, natures, activités, branches). Utile en lecture seule pour debug ou pour connaître les IDs de ventilation.",
+    "Renvoie les référentiels nécessaires pour créer une écriture dans Comptaweb (devises, modes de transaction, comptes, tiers, natures, activités, branches). Utile en lecture seule pour debug ou pour connaître les IDs de ventilation. Lu EN DIRECT dans Comptaweb à chaque appel (login + lecture du formulaire de création, lent), non paginé, sans aucune écriture ; erreur si Comptaweb est injoignable. Renvoie un JSON avec une clé par référentiel (depenserecette, devise, modetransaction, comptebancaire, chequier, cartebancaire, carteprocurement, caisse, tierscateg, tiersstructure, nature, activite, brancheprojet).",
     {},
     async () => {
       const refs = await withAutoReLogin((cfg) => fetchReferentielsCreer(cfg));

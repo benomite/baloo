@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError } from '../errors';
-import { PAGING_SHAPE, paginate, listResult } from '../paging';
+import { PAGING_SHAPE, paginate, listResult, docListe } from '../paging';
 import {
   listTodos,
   createTodo,
@@ -18,7 +18,7 @@ export function registerTodoTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'list_todos',
-    'Liste les tâches du trésorier, avec filtre optionnel par statut (par défaut : en_cours + bientot + recurrent).',
+    `Liste les tâches du groupe : id, title, description, status, due_date, completed_at, triées par échéance (sans échéance en dernier). Par défaut : en_cours + bientot + recurrent (ni 'fait' ni 'annule') ; filtre status pour un statut précis, ou include_fait=true pour inclure aussi les tâches faites. ${docListe()}`,
     {
       status: STATUS_ENUM.optional().describe("Filtre par statut. Si omis, renvoie tout sauf 'fait' et 'annule'."),
       include_fait: z.boolean().optional().describe('Inclure les tâches faites (par défaut non).'),
@@ -35,7 +35,7 @@ export function registerTodoTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'create_todo',
-    "Crée une nouvelle tâche. Utilise status='recurrent' pour les tâches à vérifier régulièrement.",
+    "Crée une nouvelle tâche dans Baloo (aucun appel Comptaweb). Utilise status='recurrent' pour les tâches à vérifier régulièrement. Renvoie un texte de confirmation avec l'id (TODO-AAAA-NNN).",
     {
       title: z.string().min(1).describe('Titre court de la tâche'),
       description: z.string().optional().describe('Détails / contexte'),
@@ -50,7 +50,7 @@ export function registerTodoTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'complete_todo',
-    'Marque une tâche comme faite.',
+    "Marque une tâche comme faite (statut 'fait' + date de complétion) dans Baloo. Renvoie un texte de confirmation ; erreur si l'id est inconnu (cf. list_todos).",
     { id: z.string().describe('ID de la tâche (ex: TODO-2026-001)') },
     async ({ id }) => {
       const updated = await completeTodo(todoCtx, id);
@@ -63,7 +63,7 @@ export function registerTodoTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_todo',
-    'Met à jour une tâche existante (titre, description, statut, échéance).',
+    "Met à jour une tâche existante (titre, description, statut, échéance) dans Baloo ; seuls les champs fournis changent. Renvoie un texte de confirmation ; erreur si l'id est inconnu (cf. list_todos).",
     {
       id: z.string().describe('ID de la tâche'),
       title: z.string().optional(),

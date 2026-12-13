@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError } from '../errors';
-import { PAGING_SHAPE, paginate, listResult } from '../paging';
+import { PAGING_SHAPE, paginate, listResult, docListe } from '../paging';
 import {
   listBudgets,
   createBudget,
@@ -19,7 +19,7 @@ const STATUT_ENUM = z.enum(['projet', 'vote', 'cloture']);
 export function registerBudgetTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'list_budgets',
-    'Liste les budgets annuels du groupe.',
+    `Liste les budgets annuels du groupe (id, saison, statut, vote_le, notes), saison la plus récente d'abord ; filtre saison (ex: '2025-2026'). Ne contient pas les lignes (cf. list_budget_lignes). ${docListe()}`,
     { saison: z.string().optional(), ...PAGING_SHAPE },
     async ({ saison, limit, offset }) => {
       const rows = await listBudgets({ groupId: ctx.groupId }, { saison });
@@ -29,7 +29,7 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'create_budget',
-    "Crée un budget annuel (saison ex: '2025-2026').",
+    "Crée un budget annuel (saison ex: '2025-2026') dans Baloo (aucun appel Comptaweb). Renvoie un texte de confirmation avec l'id du budget.",
     {
       saison: z.string().min(4).describe("Format '2025-2026'"),
       statut: STATUT_ENUM.optional(),
@@ -44,7 +44,7 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'create_budget_ligne',
-    'Ajoute une ligne à un budget (poste budgétaire).',
+    "Ajoute une ligne à un budget (poste budgétaire) dans Baloo (aucun appel Comptaweb). Montant au format français (amount). Renvoie un texte de confirmation (id de la ligne, libellé, montant) ; erreur si le budget est inconnu (cf. list_budgets).",
     {
       budget_id: z.string(),
       libelle: z.string().min(1),
@@ -86,7 +86,7 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'list_budget_lignes',
-    "Liste les lignes d'un budget, avec totaux par type.",
+    `Liste les lignes d'un budget (poste budgétaire : libellé, type depense/recette, amount_cents + montant, unité, catégorie, activité, notes), avec à côté de la page total_depenses, total_recettes et solde calculés sur TOUTES les lignes du budget (pas seulement la page). ${docListe()}`,
     { budget_id: z.string(), ...PAGING_SHAPE },
     async ({ budget_id, limit, offset }) => {
       const data = await listBudgetLignes({ groupId: ctx.groupId }, budget_id);
@@ -102,7 +102,7 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_budget_ligne',
-    'Modifie une ligne budgétaire (libellé, montant, type, unité, catégorie, activité, notes).',
+    "Modifie une ligne budgétaire (libellé, montant, type, unité, catégorie, activité, notes) dans Baloo ; seuls les champs fournis changent (null = effacer). Renvoie la ligne mise à jour en JSON (avec `montant`) ; erreur si l'id est inconnu (cf. list_budget_lignes).",
     {
       id: z.string().describe('ID de la ligne (ex: bdl-abcd-1234)'),
       libelle: z.string().min(1).optional(),
@@ -136,7 +136,7 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'delete_budget_ligne',
-    "Supprime une ligne budgétaire. Les lignes budget sont des données de planification (pas soumises à la règle 'jamais de DELETE').",
+    "Supprime DÉFINITIVEMENT une ligne budgétaire de la base Baloo (irréversible). Les lignes budget sont des données de planification (pas soumises à la règle 'jamais de DELETE'). Renvoie un texte de confirmation ; erreur si l'id est inconnu (cf. list_budget_lignes).",
     { id: z.string().describe('ID de la ligne (ex: bdl-abcd-1234)') },
     async ({ id }) => {
       const deleted = await deleteBudgetLigne({ groupId: ctx.groupId }, id);
@@ -149,7 +149,7 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_budget_statut',
-    "Change le statut d'un budget (projet → vote → cloture). Pose automatiquement vote_le à la date du jour lors du passage à 'vote'.",
+    "Change le statut d'un budget (projet, vote, cloture) dans Baloo, sans contrôle d'ordre entre statuts. Pose automatiquement vote_le à la date du jour lors du passage à 'vote' (vote_le n'est jamais effacé ensuite). Renvoie le budget mis à jour en JSON ; erreur si l'id est inconnu (cf. list_budgets).",
     {
       budget_id: z.string().describe("ID du budget (ex: bdg-g-test-2025-2026)"),
       statut: STATUT_ENUM,

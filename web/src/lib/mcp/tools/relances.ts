@@ -7,7 +7,7 @@ import { resolveProductionAppUrl, sendRelanceJustificatif } from '@/lib/services
 export function registerRelanceTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'send_relance_justificatif',
-    "Envoie par email une relance « justificatif manquant » pour une écriture (trésorier / RG uniquement). Le lien du mail pointe vers l'URL de production de l'app.",
+    "Envoie par email une relance « justificatif manquant » pour une écriture (trésorier / RG uniquement). Le lien du mail pointe vers l'URL de production de l'app. EFFET DE BORD : envoie réellement un email (irréversible) ; n'écrit pas d'écriture et n'appelle pas Comptaweb. Renvoie un texte « Relance envoyée à <destinataire> » ; erreur (isError) avec le motif si l'envoi est refusé.",
     {
       ecriture_id: z.string().min(1).describe("ID de l'écriture sans justificatif"),
       destinataire: z.string().describe('Email du destinataire de la relance'),

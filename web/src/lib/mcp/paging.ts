@@ -91,6 +91,28 @@ export function envelopeOfPage<T>(
   return build(page, total, normalizePaging(input), opts);
 }
 
+/**
+ * Phrase à ajouter à la description de chaque tool de liste (#134) : forme de la
+ * réponse, pagination et fraîcheur des données, d'après la `source` de l'enveloppe.
+ * Un test vérifie que tout tool qui prend `limit` / `offset` la porte.
+ */
+export function docListe(source: ListSource = 'baloo', opts: { appelleComptaweb?: boolean } = {}): string {
+  const forme =
+    `Réponse paginée { items, total, limit, offset, has_more, source: '${source}'` +
+    `${source === 'comptaweb_copy' ? ', last_sync_at' : ''} } : limit (défaut ${DEFAULT_LIMIT}, max ${MAX_LIMIT}), ` +
+    `offset pour la page suivante tant que has_more = true.`;
+  if (source === 'comptaweb_live') {
+    return `${forme} Données lues EN DIRECT dans Comptaweb à chaque appel (connexion + lecture, lent ; erreur si Comptaweb est injoignable) ; n'écrit rien.`;
+  }
+  if (source === 'comptaweb_copy' && opts.appelleComptaweb) {
+    return `${forme} Les items sont la copie locale (à jour de la dernière sync_run réussie, last_sync_at) ; ce tool relit en plus Comptaweb à cet appel, voir plus haut.`;
+  }
+  if (source === 'comptaweb_copy') {
+    return `${forme} Copie locale de données Comptaweb : à jour de la dernière sync_run réussie (last_sync_at, null = jamais synchronisé), aucun appel Comptaweb ; lecture seule.`;
+  }
+  return `${forme} Données Baloo lues à cet appel (toujours à jour), aucun appel Comptaweb ; lecture seule.`;
+}
+
 /** Heure de la dernière sync Comptaweb réussie du groupe (null si aucune). */
 export async function lastSuccessfulSyncAt(groupId: string): Promise<string | null> {
   try {

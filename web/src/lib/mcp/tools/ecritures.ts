@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { notFoundError, toolError } from '../errors';
-import { PAGING_SHAPE, envelopeOfPage, listResult, lastSuccessfulSyncAt } from '../paging';
+import { PAGING_SHAPE, envelopeOfPage, listResult, lastSuccessfulSyncAt, docListe } from '../paging';
 import { listEcritures, updateEcriture, batchUpdateEcritures } from '@/lib/services/ecritures';
 import { buildEcrituresCsv } from '@/lib/services/ecritures-export';
 import { ventilateDraft, VENTILATE_MESSAGES } from '@/lib/services/ecritures-ventilate';
@@ -27,7 +27,7 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
   // lieu de l'ancien flag comptaweb_synced=0.
   server.tool(
     'list_ecritures',
-    'Liste les écritures comptables, filtrables par type, période, statut, catégorie, mode de paiement, carte, ID Comptaweb. Par défaut, renvoie tous statuts confondus sauf les brouillons absorbés par une fusion (`status: "fusionne"` pour les voir, avec `fusionne_dans_id`) ; ajuste avec `status` ou `pending_only`. Chaque écriture porte `titre_a_renommer` (1 = la description est encore le libellé bancaire brut, à personnaliser via update_ecriture) et `libelle_origine` (le libellé bancaire brut figé).',
+    'Liste les écritures comptables, filtrables par type, période, statut, catégorie, mode de paiement, carte, ID Comptaweb. Par défaut, renvoie tous statuts confondus sauf les brouillons absorbés par une fusion (`status: "fusionne"` pour les voir, avec `fusionne_dans_id`) ; ajuste avec `status` ou `pending_only`. Chaque écriture porte `titre_a_renommer` (1 = la description est encore le libellé bancaire brut, à personnaliser via update_ecriture) et `libelle_origine` (le libellé bancaire brut figé). Chaque item porte aussi id, date, type, description, montant, statut, catégorie / unité / activité / mode, comptaweb_ecriture_id (null pour un brouillon). ATTENTION : le filtre `comptaweb_ecriture_id` ne s\'applique qu\'à la page demandée (limit / offset), pas à l\'ensemble (total = nombre de lignes trouvées dans la page) : pour retrouver une écriture par cet id, restreindre aussi la période et prendre un limit élevé. ' + docListe('comptaweb_copy') + ' Les écritures miroir sont celles du dernier sync_run (sync_status / sync_run pour rafraîchir) ; les brouillons sont à jour.',
     {
       type: z.enum(ECRITURE_TYPES).optional(),
       date_debut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -92,7 +92,7 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
   // texte (BOM UTF-8 inclus), plafonné à 10 000 lignes comme l'app.
   server.tool(
     'export_ecritures_csv',
-    "Exporte les écritures en CSV (texte), identique à l'export de la page /ecritures : colonnes id, date, type, description, montant, unite, categorie, mode_paiement, activite, statut, numero_piece, comptaweb_id, justif_attendu, notes. Mêmes filtres que l'app ; plafonné à 10 000 lignes (affiner par période sinon).",
+    "Exporte les écritures en CSV (texte), identique à l'export de la page /ecritures : colonnes id, date, type, description, montant, unite, categorie, mode_paiement, activite, statut, numero_piece, comptaweb_id, justif_attendu, notes. Mêmes filtres que l'app ; plafonné à 10 000 lignes (affiner par période sinon) ; pas de pagination limit / offset. Renvoie le CSV brut en texte (BOM UTF-8 inclus), pas du JSON. Lu dans la base Baloo à cet appel (miroirs = dernier sync_run, pas de last_sync_at ici), aucun appel Comptaweb ; lecture seule.",
     {
       type: z.enum(ECRITURE_TYPES).optional(),
       unite_id: z.string().optional(),
@@ -155,6 +155,8 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
       'unité, ni activité, ni mode de paiement, ni justificatif, et sort des totaux. Lie-le ensuite à la caisse :',
       'rapprocher_depot_especes (dépôt) ou rapprocher_retrait_especes (retrait), ou crée l\'opération avec',
       'create_depot_especes / create_retrait_especes en passant `ecriture_id`.',
+      'Renvoie { ok, applied, not_applied, ecriture: { id, status, type, mode_transfert, category_id, unite_id, activite_id,',
+      'mode_paiement_id, carte_id, notes, justif_attendu } }. Écrit dans Baloo uniquement (aucun appel Comptaweb).',
     ].join(' '),
     {
       id: z.string().describe('ID de l\'écriture (ex: DEP-2026-001 ou REC-2026-005)'),
@@ -259,6 +261,7 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
       'une écriture déjà dans Comptaweb (mirror / divergent) est ignorée en entier, justif_attendu compris (utiliser update_ecriture pour celui-ci) ; la réponse détaille par écriture (`entries`)',
       'les champs appliqués et ceux non appliqués avec la raison. Si rien n\'a pu être appliqué nulle part, l\'appel est une erreur.',
       'Pas de push Comptaweb — identique à update_ecriture, mais sur plusieurs écritures à la fois.',
+      "Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie le compte rendu JSON du service (dont `entries`, une entrée par id).",
     ].join(' '),
     {
       ids: z.array(z.string()).min(1).describe('Liste des IDs d\'écritures à mettre à jour.'),
@@ -321,6 +324,7 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
       "Ne marche que sur un brouillon : une écriture déjà dans Comptaweb n'est pas ventilable ici.",
       "Repasser UNE seule ventilation refusionne le groupe (annule un découpage) — pratique pour corriger une erreur.",
       "L'imputation (catégorie / unité / activité) peut être laissée vide et complétée ensuite via update_ecriture.",
+      'Renvoie { ok: true, ventilation_group_id, ids } (ids = les écritures du groupe, tête comprise) ; erreur (isError) si la somme ne tombe pas juste ou si l\'écriture n\'est pas un brouillon.',
     ].join(' '),
     {
       id: z.string().describe("ID de l'écriture à ventiler (la tête du groupe, ex: ECR-2026-123)."),
@@ -384,6 +388,7 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
       "Intitulé et imputation : ceux de la cible par défaut, ou ceux passés ici. `ventilations` découpe l'écriture fusionnée (somme = total).",
       "Refusé pour toute écriture qui n'est pas un brouillon (déjà envoyée à Comptaweb ou miroir). Opération PUREMENT LOCALE, aucun envoi vers Comptaweb.",
       "Pour retrouver une fusion : list_ecritures(status='fusionne').",
+      "Écrit dans Baloo uniquement. Renvoie { ok: true, id (la cible), amount_cents (la somme), absorbes, lignes_bancaires, ventilation_ids si découpée } ; erreur (isError) avec le motif du refus.",
     ].join(' '),
     {
       cible_id: z.string().describe("ID du brouillon conservé (ex: ECR-2026-123)."),
