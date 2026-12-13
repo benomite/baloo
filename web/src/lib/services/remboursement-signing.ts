@@ -9,7 +9,12 @@ import {
   getRemboursement,
   listLignes,
 } from './remboursements';
-import { signDocument, listSignatures, type SignerRole } from './signatures';
+import {
+  signDocument,
+  listSignatures,
+  supersedeSignaturesExcept,
+  type SignerRole,
+} from './signatures';
 import { attachJustificatif } from './justificatifs';
 import { renderFeuilleRemboursementPdf } from '../pdf/feuille-remboursement';
 
@@ -56,6 +61,32 @@ export async function signAndRefreshRemboursementPdf(input: SignAndRefreshInput)
       entity_id: input.rbtId,
       filename: `feuille-${input.rbtId}.pdf`,
       content: pdfBuffer,
+      mime_type: 'application/pdf',
+    },
+  );
+}
+
+// Réouverture d'un refus (#144) : la validation trésorier/RG d'avant le refus
+// ne vaut plus (périmée, gardée pour l'audit), la signature du demandeur reste,
+// et la feuille est régénérée sans l'encart de validation.
+export async function expireValidationSignaturesAndRefresh(
+  groupId: string,
+  rbtId: string,
+): Promise<void> {
+  const n = await supersedeSignaturesExcept('remboursement', rbtId, ['demandeur']);
+  if (n === 0) return;
+  const pdf = await renderFeuilleRemboursementCourante({
+    groupId,
+    rbtId,
+    submittedAt: new Date().toISOString().slice(0, 10),
+  });
+  await attachJustificatif(
+    { groupId },
+    {
+      entity_type: 'remboursement_feuille',
+      entity_id: rbtId,
+      filename: `feuille-${rbtId}.pdf`,
+      content: pdf,
       mime_type: 'application/pdf',
     },
   );

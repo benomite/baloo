@@ -83,6 +83,47 @@ export async function sendRemboursementAContresignerEmail(
   ));
 }
 
+interface RemboursementRessoumisParams {
+  to: string[];
+  rbtId: string;
+  demandeur: string;
+  natureDescription: string;
+  amountCents: number;
+  motifRefus: string | null;
+  appUrl: string;
+}
+
+export async function sendRemboursementRessoumisEmail(
+  params: RemboursementRessoumisParams,
+): Promise<void> {
+  if (params.to.length === 0) return;
+  const url = `${params.appUrl.replace(/\/$/, '')}/remboursements/${params.rbtId}`;
+  const text = [
+    `Bonjour,`,
+    ``,
+    `Une demande de remboursement refusée a été corrigée et resoumise : elle repart au début de la validation.`,
+    ``,
+    `  • Demandeur : ${params.demandeur}`,
+    `  • Nature : ${params.natureDescription}`,
+    `  • Montant : ${formatAmount(params.amountCents)}`,
+    `  • Référence : ${params.rbtId}`,
+    `  • Motif du refus précédent : ${params.motifRefus ?? '— non précisé.'}`,
+    ``,
+    `Pour la revoir :`,
+    `  ${url}`,
+    ``,
+    `À bientôt sur Baloo.`,
+  ].join('\n');
+
+  await Promise.all(params.to.map((to) =>
+    sendMail({
+      to,
+      subject: `Remboursement resoumis après refus — ${params.demandeur} (${formatAmount(params.amountCents)})`,
+      text,
+    }),
+  ));
+}
+
 interface RemboursementStatusChangedParams {
   to: string;
   invitedName: string | null;

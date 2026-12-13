@@ -45,7 +45,7 @@ export default async function EditRemboursementPage({
       `/remboursements/${id}?error=${encodeURIComponent('Tu n’as pas le droit de modifier cette demande.')}`,
     );
   }
-  if (r.status !== 'a_traiter' && !isAdmin) {
+  if (r.status !== 'a_traiter' && !(isOwner && r.status === 'refuse') && !isAdmin) {
     redirect(
       `/remboursements/${id}?error=${encodeURIComponent('Cette demande a été validée — l’édition complète est réservée aux admins.')}`,
     );
@@ -53,7 +53,7 @@ export default async function EditRemboursementPage({
   const today = new Date().toISOString().split('T')[0];
   const action = updateMyRemboursement.bind(null, id);
 
-  const editAdminWarning = r.status !== 'a_traiter' && isAdmin;
+  const editAdminWarning = r.status !== 'a_traiter' && r.status !== 'refuse' && isAdmin;
 
   return (
     <div className="max-w-3xl mx-auto">
@@ -61,7 +61,9 @@ export default async function EditRemboursementPage({
         eyebrow={{ label: 'Remboursements', href: `/remboursements/${id}` }}
         title={`Modifier ${r.id}`}
         subtitle={
-          r.status === 'a_traiter'
+          r.status === 'refuse'
+            ? 'Corrige ce qui a été refusé : en enregistrant, la demande est resoumise et repart au début de la validation (les validations d’avant le refus ne comptent plus).'
+            : r.status === 'a_traiter'
             ? 'Tu peux modifier tous les champs tant que la demande n’a pas été validée par le trésorier. Le PDF feuille sera régénéré et la signature électronique remise à jour.'
             : "Édition admin : la demande a déjà été validée. Modifier les champs métier invalidera la chaîne de signatures (badge « chaîne brisée » côté trésorier)."
         }

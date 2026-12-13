@@ -33,6 +33,7 @@ import {
 import {
   sendRemboursementAContresignerEmail,
   sendRemboursementCreatedEmail,
+  sendRemboursementRessoumisEmail,
 } from '../email/remboursement';
 
 type Db = Pick<ReturnType<typeof getDb>, 'prepare'>;
@@ -326,6 +327,42 @@ export async function notifierRgAContresigner(
       demandeur: rbt.demandeur,
       natureDescription: rbt.nature ?? '',
       amountCents: rbt.amount_cents,
+      appUrl: appUrl ?? (await resolveAppUrl()),
+    });
+  });
+}
+
+/**
+ * La demande revient après un refus (#144) : les validateurs — trésoriers et
+ * RG actifs — sont prévenus, sauf l'auteur de la resoumission.
+ */
+export async function notifierRemboursementRessoumis(
+  acteur: { groupId: string; email: string },
+  rbt: {
+    id: string;
+    demandeur: string;
+    nature: string | null;
+    amount_cents: number;
+    motif_refus: string | null;
+  },
+  appUrl?: string,
+): Promise<void> {
+  await bestEffort('remboursements', 'Notif validateurs (resoumission) échouée', async () => {
+    const acteurEmail = acteur.email.trim().toLowerCase();
+    const to = [
+      ...new Set([
+        ...(await listTresorierEmails(acteur.groupId)),
+        ...(await listRgEmails(acteur.groupId)),
+      ]),
+    ].filter((e) => e.toLowerCase() !== acteurEmail);
+    if (to.length === 0) return;
+    await sendRemboursementRessoumisEmail({
+      to,
+      rbtId: rbt.id,
+      demandeur: rbt.demandeur,
+      natureDescription: rbt.nature ?? '',
+      amountCents: rbt.amount_cents,
+      motifRefus: rbt.motif_refus,
       appUrl: appUrl ?? (await resolveAppUrl()),
     });
   });

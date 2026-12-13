@@ -108,7 +108,8 @@ export default async function RemboursementDetailPage({
   const isRG = ctx.role === 'RG';
 
   const isOwner = !!r.submitted_by_user_id && r.submitted_by_user_id === ctx.userId;
-  const canEditFull = (isOwner && r.status === 'a_traiter') || isAdmin;
+  const canEditFull = (isOwner && (r.status === 'a_traiter' || r.status === 'refuse')) || isAdmin;
+  const canResubmit = (isOwner || isAdmin) && r.status === 'refuse';
   const canPatchNotes =
     (isOwner || isAdmin) && r.status !== 'a_traiter' && r.status !== 'refuse';
   // A1 : refus possible seulement tant qu'une validation est attendue.
@@ -175,10 +176,25 @@ export default async function RemboursementDetailPage({
       )}
 
       {r.status !== 'refuse' ? (
-        <StatusTimeline currentIdx={currentIdx} signedRoles={signedRoles} />
+        <>
+          {r.motif_refus && (
+            <Alert variant="info" className="mb-4">
+              Cette demande a déjà été refusée puis resoumise — motif du refus : {r.motif_refus}.
+            </Alert>
+          )}
+          <StatusTimeline currentIdx={currentIdx} signedRoles={signedRoles} />
+        </>
       ) : (
         <Alert variant="error" icon={XCircle} className="mb-6">
           Demande refusée{r.motif_refus ? ` — motif : ${r.motif_refus}` : ''}.
+          {canResubmit && (
+            <form action={updateRemboursementStatus.bind(null, id, 'a_traiter')} className="mt-3">
+              <PendingButton size="sm">Resoumettre telle quelle</PendingButton>
+              <span className="ml-2 text-fg-muted">
+                ou « Modifier » pour corriger lignes, justificatifs et RIB avant de resoumettre.
+              </span>
+            </form>
+          )}
         </Alert>
       )}
 

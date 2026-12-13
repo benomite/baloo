@@ -235,7 +235,7 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'transition_remboursement',
-    'Change le statut d’un remboursement en appliquant toutes les règles métier : validation de transition, garde `termine` sans écriture, signature électronique (valide_tresorier/valide_rg), notification email au soumetteur. Pour changer le statut, utilisez ce tool plutôt que `update_remboursement`. Écrit dans Baloo (statut, signature) et envoie des emails (best-effort : un échec d’envoi est loggé) : au soumetteur de la demande (sauf s’il est l’auteur de la transition) pour valide_tresorier, valide_rg, virement_effectue, termine et refuse ; aux RG actifs (hors toi) pour valide_tresorier, qui attend leur contresignature. Aucun appel Comptaweb. Renvoie le résultat de la transition en JSON ; erreur (isError) avec le motif et la marche à suivre si la transition est refusée.',
+    'Change le statut d’un remboursement en appliquant toutes les règles métier : validation de transition, garde `termine` sans écriture, signature électronique (valide_tresorier/valide_rg), notification email au soumetteur. `target_status=a_traiter` rouvre une demande refusée (les validations d’avant le refus ne comptent plus ; trésoriers et RG actifs prévenus par email, sauf toi). Pour changer le statut, utilisez ce tool plutôt que `update_remboursement`. Écrit dans Baloo (statut, signature) et envoie des emails (best-effort : un échec d’envoi est loggé) : au soumetteur de la demande (sauf s’il est l’auteur de la transition) pour valide_tresorier, valide_rg, virement_effectue, termine et refuse ; aux RG actifs (hors toi) pour valide_tresorier, qui attend leur contresignature. Aucun appel Comptaweb. Renvoie le résultat de la transition en JSON ; erreur (isError) avec le motif et la marche à suivre si la transition est refusée.',
     {
       id: z.string().describe('ID du remboursement (ex: RBT-2026-001)'),
       target_status: z.enum([
@@ -244,7 +244,8 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
         'virement_effectue',
         'termine',
         'refuse',
-      ] as const).describe('Statut cible'),
+        'a_traiter',
+      ] as const).describe('Statut cible (a_traiter = resoumettre une demande refusée : trésorier / RG, ou son demandeur)'),
       motif: z.string().optional().describe('Motif de refus (requis si target_status = "refuse")'),
     },
     async (params) => {
