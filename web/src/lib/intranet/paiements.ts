@@ -173,11 +173,12 @@ function exportButton(html: string): { name: string; value: string } | null {
 }
 
 function dateFields(page: IntranetPage): { debut?: string; fin?: string } {
-  const names = Object.keys(page.form?.fields ?? {});
+  // Les champs techniques ASP.NET (__VIEWSTATE, __VIEWSTATEGENERATOR…) sont exclus.
+  const names = Object.keys(page.form?.fields ?? {}).filter((n) => !n.split('$').pop()!.startsWith('__'));
   const last = (n: string) => n.split('$').pop() ?? '';
   return {
-    debut: names.find((n) => /(debut|from|datedu|^du$)/i.test(last(n))),
-    fin: names.find((n) => /(fin|to|dateau|^au$)/i.test(last(n))),
+    debut: names.find((n) => /(datedebut|txtdebut|datedu|^debut$|^du$)/i.test(last(n))),
+    fin: names.find((n) => /(datefin|txtfin|dateau|^fin$|^au$)/i.test(last(n))),
   };
 }
 

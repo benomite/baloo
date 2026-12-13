@@ -40,7 +40,16 @@ describe('lirePaiementsFamilles', () => {
   const PAGE = {
     page: 'extractionPaiements',
     html: '<form><input type="submit" name="ctl00$btnExportDetail" value="Export détaillé"/></form>',
-    form: { action: null, fields: { ctl00$txtDateDebut: '', ctl00$txtDateFin: '' } },
+    form: {
+      action: null,
+      fields: {
+        __VIEWSTATE: 'VS',
+        __VIEWSTATEGENERATOR: 'GEN',
+        __EVENTVALIDATION: 'EV',
+        ctl00$txtDateDebut: '',
+        ctl00$txtDateFin: '',
+      },
+    },
   };
   const fakeClient = () => {
     const download = vi.fn(async () => ({
