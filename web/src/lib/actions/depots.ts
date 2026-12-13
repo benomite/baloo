@@ -157,12 +157,33 @@ export async function updateDepot(formData: FormData): Promise<void> {
   if (!id || !titre) {
     redirect(back('error=' + encodeURIComponent('Titre obligatoire.')));
   }
+  // Imputation comptable : saisie par l'admin uniquement. Le formulaire du
+  // déposeur ne porte pas ces champs (#80) : on garde les valeurs en base,
+  // sinon une simple correction de titre effacerait l'unité, l'activité ou la
+  // catégorie posées par le trésorier ou par le lien depuis un camp.
+  let imputation: {
+    category_id: string | null;
+    unite_id: string | null;
+    carte_id: string | null;
+    activite_id: string | null;
+  } = {
+    category_id: (formData.get('category_id') as string | null) || null,
+    unite_id: (formData.get('unite_id') as string | null) || null,
+    carte_id: (formData.get('carte_id') as string | null) || null,
+    activite_id: (formData.get('activite_id') as string | null) || null,
+  };
   if (!isAdmin) {
     // Ownership : un non-admin ne modifie que ses propres dépôts.
     const existing = await getDepotService({ groupId: ctx.groupId }, id);
     if (!existing || !canEditDepot(existing, { userId: ctx.userId, isAdmin })) {
       redirect('/depots/mes?error=' + encodeURIComponent('Dépôt introuvable ou non modifiable.'));
     }
+    imputation = {
+      category_id: existing.category_id,
+      unite_id: existing.unite_id,
+      carte_id: existing.carte_id,
+      activite_id: existing.activite_id,
+    };
   }
 
   const amountRaw = (formData.get('amount') as string | null)?.trim() || null;
@@ -182,12 +203,9 @@ export async function updateDepot(formData: FormData): Promise<void> {
       {
         titre,
         description: (formData.get('description') as string | null)?.trim() || null,
-        category_id: (formData.get('category_id') as string | null) || null,
-        unite_id: (formData.get('unite_id') as string | null) || null,
         amount_cents,
         date_estimee: (formData.get('date_estimee') as string | null) || null,
-        carte_id: (formData.get('carte_id') as string | null) || null,
-        activite_id: (formData.get('activite_id') as string | null) || null,
+        ...imputation,
       },
     );
   } catch (err) {

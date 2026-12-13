@@ -41,8 +41,9 @@ export default async function AidePage() {
 
       <Alert variant="info" className="mb-6">
         Baloo est l&apos;outil de comptabilité du groupe SGDF. Il sert à suivre l&apos;argent qui
-        rentre et qui sort, à rembourser les bénévoles qui avancent des frais, et à émettre les
-        reçus fiscaux pour ceux qui font des dons.
+        rentre et qui sort, à rembourser les bénévoles qui avancent des frais, et à transmettre
+        au national les dons au groupe (abandons de frais) pour qu&apos;il émette les reçus
+        fiscaux.
       </Alert>
 
       <div className="space-y-6">
@@ -72,7 +73,7 @@ export default async function AidePage() {
               </Step>
               <Step icon={Mail} title="Tu reçois un mail à chaque étape">
                 Validation Trésorier → Validation RG → Virement effectué → Terminé. Tu peux
-                suivre l&apos;état de ta demande depuis la <CodeLink href="/">page d&apos;accueil</CodeLink>.
+                suivre l&apos;état de ta demande dans <CodeLink href="/demandes">Mes demandes</CodeLink>.
               </Step>
             </Steps>
           </Section>
@@ -84,15 +85,15 @@ export default async function AidePage() {
             subtitle="Quand tu renonces au remboursement et préfères un reçu fiscal."
           >
             <Steps>
-              <Step icon={FileText} title="Télécharge le formulaire SGDF">
-                Disponible directement dans le formulaire de saisie. C&apos;est un xlsx à
-                compléter et signer (à la main ou électroniquement).
-              </Step>
               <Step icon={Gift} title="Remplis ta demande sur Baloo">
                 Va sur{' '}
                 <CodeLink href="/abandons/nouveau">/abandons/nouveau</CodeLink>. Tu
-                renseignes la nature, le montant total, la date. Tu joins le PDF signé et les
-                justificatifs.
+                renseignes la nature, le montant total, la date, et tu joins tes justificatifs.
+              </Step>
+              <Step icon={FileText} title="Baloo génère la feuille, tu la signes en ligne">
+                Rien à télécharger, imprimer ni scanner : la feuille d&apos;abandon est générée
+                depuis ta saisie, et tu la signes électroniquement en cochant l&apos;attestation
+                sur l&apos;honneur. Le trésorier la signe à son tour en la validant.
               </Step>
               <Step icon={CheckCircle2} title="Le trésorier valide et envoie au national">
                 Ta demande passe par : <em>À traiter</em> → <em>Validé</em> →{' '}

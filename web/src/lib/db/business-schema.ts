@@ -70,6 +70,11 @@ const ECRITURES_COLUMNS_DDL = `
   -- Fusion de brouillons (ticket #49) : sur un brouillon absorbé (status
   -- 'fusionne'), id de l écriture qui l a absorbé. Null sinon.
   fusionne_dans_id TEXT,
+  -- Écriture annoncée avant sa ligne bancaire (ticket #70, brouillon créé
+  -- par le MCP) : 1 tant qu elle attend sa ligne. Le scan des lignes
+  -- bancaires la rattache à la ligne au lieu de créer un second brouillon,
+  -- puis repasse le drapeau à 0. Null sinon.
+  attend_ligne_bancaire INTEGER,
   notes TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))

@@ -42,10 +42,9 @@ export default async function EditAbandonPage({
     );
   }
 
-  const [unites, feuilles, justifs] = await Promise.all([
+  const [unites, justifs] = await Promise.all([
     // Préserve l'unité orpheline éventuellement déjà sur la demande.
     listSelectableUnites(a.unite_id),
-    listJustificatifs('abandon_feuille', id),
     listJustificatifs('abandon', id),
   ]);
   const today = new Date().toISOString().split('T')[0];
@@ -55,7 +54,7 @@ export default async function EditAbandonPage({
       <PageHeader
         eyebrow={{ label: 'Abandons', href: `/abandons/${id}` }}
         title={`Modifier ${a.id}`}
-        subtitle="Tu peux corriger la demande et ajouter des pièces tant qu’elle n’a pas été validée."
+        subtitle="Tu peux corriger la demande et ajouter des pièces tant qu’elle n’a pas été validée. La feuille est régénérée et re-signée."
       />
 
       {sp.error && (
@@ -81,7 +80,6 @@ export default async function EditAbandonPage({
           unite_id: a.unite_id,
           notes: a.notes,
         }}
-        existingFeuillesCount={feuilles.length}
         existingJustifsCount={justifs.length}
         submitLabel="Enregistrer les modifications"
         pendingLabel="Enregistrement…"

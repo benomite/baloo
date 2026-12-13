@@ -4,6 +4,7 @@ import { ensureBusinessSchema } from '@/lib/db/business-schema';
 import { verifyOauthAccessToken } from '@/lib/mcp/auth';
 import { registerAllTools } from '@/lib/mcp/register-all';
 import { issuerUrlFromRequest } from '@/lib/oauth/issuer';
+import { clientMetaFromHeaders } from '@/lib/client-meta';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -30,7 +31,7 @@ async function handle(request: Request): Promise<Response> {
   if (ctx.scope !== 'treso') return unauthorized(request);
 
   const server = new McpServer({ name: 'baloo', version: '1.0.0' });
-  registerAllTools(server, ctx);
+  registerAllTools(server, { ...ctx, clientMeta: clientMetaFromHeaders(request.headers) });
 
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,

@@ -996,9 +996,11 @@ Le flag `cerfa_emis` (booléen + `cerfa_emis_at`) reste **séparé** du status. 
 **Garde de transitions** : module pur `isAllowedAbandonTransition(from, to)` testable sans BDD. Self-transitions interdites, statuts terminaux verrouillés.
 
 **Modèles SGDF** servis statiquement depuis `web/public/docs/` :
-- `formulaire_abandon.xlsx` (formulaire à compléter)
+- `formulaire_abandon.xlsx` (formulaire à compléter) — plus proposé depuis le ticket #77, voir ci-dessous.
 - `fiche_abandon.pdf` (notice explicative SGDF)
 - Lien dans le form `/moi/abandons/nouveau`.
+
+**Feuille générée et signée (ticket #77, 2026-12-13)** : comme un remboursement (ADR-022 / ADR-023), la feuille d'abandon est générée depuis la saisie (`lib/pdf/feuille-abandon.ts`, `entity_type='abandon_feuille'`) et signée dans la table `signatures` (`document_type='abandon'`) : le donateur à la déclaration (attestation sur l'honneur obligatoire), le trésorier ou le RG à la transition `valide`. Une modification d'une déclaration `a_traiter` périme les signatures et fait re-signer le donateur. Règles communes à l'UI et au MCP dans `lib/services/abandon-signing.ts`.
 
 **Liens** :
 - [ADR-022](#adr-022--refonte-du-modèle-remboursement--multi-lignes--5-statuts--feuille-pdf-générée) — pattern workflow + transitions sur rembs.
@@ -1499,6 +1501,24 @@ Retirer du serveur MCP les deux tools `create_ecriture` et `cw_ecriture_depuis_l
 
 **Liens** : `web/src/lib/mcp/tools/ecritures.ts`, `web/src/lib/mcp/tools/comptaweb-client.ts`, `web/src/lib/mcp/register-all.ts`.
 
+### Révision du 2026-12-13 (#70) — levée pour les écritures bancaires
+
+**Statut** : la décision ci-dessus est **levée pour les écritures bancaires** (la caisse l'était déjà depuis #61).
+
+**Contexte.** Décision produit du 2026-12-13 : Claude, dans un projet Claude Desktop, doit pouvoir tenir toute la compta du groupe **par le MCP**. Avec ADR-037, chaque écriture bancaire attendait un clic humain sur « Valider », et le MCP ne pouvait même pas créer un brouillon.
+
+**Décision.** Le MCP valide un brouillon bancaire et l'envoie à Comptaweb (`push_brouillon_comptaweb`), et crée un brouillon local (`create_brouillon_ecriture`). Le risque qui avait motivé ADR-037 — des doublons dans Comptaweb — est tenu par des garde-fous, pas par l'absence du tool :
+
+- **Brouillon seulement** : seul un `draft` sans id Comptaweb s'envoie ; la validation est celle du bouton « Valider » (`syncDraftToComptaweb` : nature, unité, activité, mode et leurs correspondances Comptaweb pour l'exercice de la date).
+- **Aperçu d'abord** : `dry_run=true` par défaut ne crée rien et rend ce qui sera créé (nature, unité, activité, mode, montant, date, titre, n° de pièce, justificatifs) avec un **jeton de confirmation**, empreinte de cet aperçu.
+- **Confirmation explicite** : l'envoi réel exige `dry_run=false` **et** le jeton. Si le brouillon a changé depuis l'aperçu, le jeton ne correspond plus et l'envoi est refusé : on n'envoie jamais autre chose que ce qui a été montré.
+- **Pas de doublon au sync** : après l'envoi, le brouillon passe en `pending_sync` avec l'id Comptaweb créé ; le `sync_run` suivant le reconnaît par cet id (clé stable) et le passe en `mirror`. Un transfert interne passe directement en `mirror` (il n'apparaît pas dans la liste recettes/dépenses que lit le sync).
+- **Brouillon annoncé** : un brouillon créé par le MCP porte `attend_ligne_bancaire = 1` ; quand sa ligne bancaire arrive (même sens, même montant, fenêtre de date de l'écriture anticipée), le scan l'y rattache au lieu de créer un second brouillon — y compris s'il a déjà été envoyé à Comptaweb, tant que l'écriture n'y est pas rapprochée.
+- **Refus de Comptaweb** : le brouillon reste tel quel (l'UPDATE local suit la création confirmée) et le message dit quoi corriger.
+- `create_ecriture` (création + envoi immédiat, sans aperçu) et `cw_ecriture_depuis_ligne_bancaire` (envoi sans brouillon) restent **retirés**.
+
+**Liens** : `web/src/lib/services/ecritures-push-comptaweb.ts`, `web/src/lib/services/ecritures-annoncees.ts`, `web/src/lib/services/drafts.ts` (`loadEcrituresAnnoncees`, `syncDraftToComptaweb`), `web/src/lib/mcp/tools/ecritures-comptaweb.ts`.
+
 ---
 
 ## ADR-038 — Parité MCP ↔ app comme invariant
@@ -1525,7 +1545,7 @@ Travaux de mise en parité (surface MCP 57 → 74 tools) :
 La liste ci-dessous est **tenue par le code** : `web/src/lib/mcp/parity-map.ts` associe chaque server action et route d'écriture de l'app à un tool MCP ou à une exception motivée, et le test `web/src/lib/mcp/__tests__/parity.test.ts` échoue si une action n'est dans aucun des deux cas. Les entrées désormais couvertes par des tools (édition/rejet/partage de dépôts, cycle de vie des écritures, relance, clôture, export CSV, arbitrage des suggestions…) ne figurent plus ici.
 
 Restent **UI-only**, par choix :
-- **Création d'écriture et push Comptaweb** (ADR-037) : `POST /api/ecritures`, scan/sync des brouillons, `POST /api/comptaweb/ecriture*`. L'exception de push d'ADR-037 reste listée tant qu'aucun tool de push d'écritures n'existe (seuls les mouvements de caisse ont leur tool, #61).
+- **Création d'écriture et push Comptaweb** (ADR-037 — levé le 2026-12-13 pour les brouillons bancaires et la caisse : aperçu puis confirmation, cf. révision d'ADR-037) : `POST /api/ecritures`, scan/sync des brouillons, `POST /api/comptaweb/ecriture*` restent côté app pour les autres cas.
 - **Upload de fichiers et import CSV** (multipart, hors HTTP MCP) : `uploadJustificatif`, `createDepot`, routes `justificatifs`, `depots/upload`, `comptaweb/import-csv`.
 - **Gestion des membres / invitations** (accès sensible — décision du 2026-06-26 : garder dans l'app).
 - **Nettoyages ponctuels d'import Comptaweb** (doublons, orphelins sans catégorie, transferts internes) : outil d'administration local.

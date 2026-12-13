@@ -123,6 +123,9 @@ export interface Ecriture {
   libelle_origine: string | null;
   // Brouillon absorbé (status 'fusionne') : id de l'écriture qui l'a absorbé.
   fusionne_dans_id?: string | null;
+  // Écriture annoncée (créée avant sa ligne bancaire, #70) : 1 tant qu'elle
+  // attend sa ligne ; le scan l'y rattache au lieu de créer un second brouillon.
+  attend_ligne_bancaire?: number | null;
   notes: string | null;
   created_at: string;
   updated_at: string;

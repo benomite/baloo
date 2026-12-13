@@ -1,6 +1,7 @@
 import { getDb } from '../db';
 import { verifyAccessToken } from '../services/oauth-access-tokens';
 import { loadUserUniteIds } from '../auth/user-unites';
+import type { ClientMeta } from '../client-meta';
 
 export interface McpContext {
   userId: string;
@@ -9,6 +10,8 @@ export interface McpContext {
   scopeUniteIds: string[];
   scope: string;
   clientId: string;
+  /** IP + user agent de la requête MCP : preuves des signatures (ADR-023). */
+  clientMeta?: ClientMeta;
 }
 
 export async function verifyOauthAccessToken(rawToken: string): Promise<McpContext | null> {
