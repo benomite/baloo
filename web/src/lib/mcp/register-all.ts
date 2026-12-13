@@ -23,6 +23,7 @@ import { registerInboxTools } from './tools/inbox';
 import { registerComptawebClientTools } from './tools/comptaweb-client';
 import { registerSyncReferentielsTools } from './tools/sync-referentiels';
 import { registerSyncTools } from './tools/sync';
+import { registerSuggestionsLienTools } from './tools/suggestions-lien';
 import { registerCampsTools } from './tools/camps';
 import { registerRepartitionsTools } from './tools/repartitions';
 import { registerAnneeTools } from './tools/annee';
@@ -115,6 +116,7 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
 
   // Phase 2 — Sync incrémentale Comptaweb (2 tools)
   registerSyncTools(server, ctx);
+  registerSuggestionsLienTools(server, ctx);
 
   // Lot 2 — Camps + Répartitions budgétaires (7 + 4 = 11 tools)
   registerCampsTools(server, ctx);
