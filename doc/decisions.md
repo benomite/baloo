@@ -1542,7 +1542,18 @@ Travaux de mise en parité (surface MCP 57 → 74 tools) :
 
 ### Asymétries volontaires (à maintenir)
 
-Restent **UI-only**, par choix : création d'écriture / push Comptaweb (ADR-037 — levé le 2026-12-13 pour les brouillons bancaires et la caisse : aperçu puis confirmation, cf. révision d'ADR-037), upload de justificatif et import CSV (multipart, hors HTTP MCP), gestion des membres/invitations (accès sensible — décision du 2026-06-26 : garder dans l'app). Pas de `DELETE` MCP sur les tables protégées (écritures, justifs, remboursements, abandons, caisse, dépôts, personnes, notes exceptée) ; le delete reste autorisé sur les données de planification (budgets, répartitions).
+La liste ci-dessous est **tenue par le code** : `web/src/lib/mcp/parity-map.ts` associe chaque server action et route d'écriture de l'app à un tool MCP ou à une exception motivée, et le test `web/src/lib/mcp/__tests__/parity.test.ts` échoue si une action n'est dans aucun des deux cas. Les entrées désormais couvertes par des tools (édition/rejet/partage de dépôts, cycle de vie des écritures, relance, clôture, export CSV, arbitrage des suggestions…) ne figurent plus ici.
+
+Restent **UI-only**, par choix :
+- **Création d'écriture et push Comptaweb** (ADR-037 — levé le 2026-12-13 pour les brouillons bancaires et la caisse : aperçu puis confirmation, cf. révision d'ADR-037) : `POST /api/ecritures`, scan/sync des brouillons, `POST /api/comptaweb/ecriture*` restent côté app pour les autres cas.
+- **Upload de fichiers et import CSV** (multipart, hors HTTP MCP) : `uploadJustificatif`, `createDepot`, routes `justificatifs`, `depots/upload`, `comptaweb/import-csv`.
+- **Gestion des membres / invitations** (accès sensible — décision du 2026-06-26 : garder dans l'app).
+- **Nettoyages ponctuels d'import Comptaweb** (doublons, orphelins sans catégorie, transferts internes) : outil d'administration local.
+- **Identifiants Comptaweb personnels** (`saveAndTestComptawebCredentials`) : secrets, jamais via MCP.
+- **Journal d'erreurs, bandeau de bienvenue, consentement OAuth du MCP** : exploitation / interface, sans effet métier.
+- **Écarts connus, à combler** (marqués « pas encore exposé en MCP » dans la table) : `markerJustifNonAttendu`, `rejectMatchForEcriture`, `archiveOrphanedCaisseRowsAction`, `lierOperationCaisse`, `creerOperationCaisseDepuisEcriture`, `assignLigneJustifs`, `retirerJustificatif`.
+
+Pas de `DELETE` MCP sur les tables protégées (écritures, justifs, remboursements, abandons, caisse, dépôts, personnes, notes exceptée) ; le delete reste autorisé sur les données de planification (budgets, répartitions).
 
 ### Conséquences
 

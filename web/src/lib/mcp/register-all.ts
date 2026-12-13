@@ -22,13 +22,21 @@ import { registerAbandonTools } from './tools/abandons';
 import { registerRemboursementTools } from './tools/remboursements';
 import { registerJustificatifTools } from './tools/justificatifs';
 import { registerInboxTools } from './tools/inbox';
+import { registerDepotsTools } from './tools/depots';
 import { registerComptawebClientTools } from './tools/comptaweb-client';
 import { registerSyncReferentielsTools } from './tools/sync-referentiels';
 import { registerSyncTools } from './tools/sync';
+import { registerSuggestionsLienTools } from './tools/suggestions-lien';
 import { registerCampsTools } from './tools/camps';
 import { registerRepartitionsTools } from './tools/repartitions';
 import { registerAnneeTools } from './tools/annee';
+import { registerClotureTools } from './tools/cloture';
+import { registerEcrituresCycleVieTools } from './tools/ecritures-cycle-vie';
+import { registerRelanceTools } from './tools/relances';
 
+// #86 : +4 tools cycle de vie des écritures (supprimer_brouillon,
+// restaurer_ecriture_en_brouillon, purger_ecritures_supprimees_cw, resync_ecriture).
+//
 // #70 : +2 tools brouillons bancaires ↔ Comptaweb (create_brouillon_ecriture,
 // push_brouillon_comptaweb). ADR-037 levé pour les écritures bancaires : aperçu
 // (dry_run) puis envoi réel sur confirmation explicite (jeton de l'aperçu).
@@ -81,6 +89,8 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
   // #74 — que_faire : « que dois-je faire maintenant ? » en un appel.
   registerQueFaireTools(server, ctx);
   registerEcrituresTools(server, ctx);
+  // #86 : cycle de vie d'une écriture (supprimer brouillon, restaurer, purger, resync).
+  registerEcrituresCycleVieTools(server, ctx);
   registerEcrituresComptawebTools(server, ctx);
   registerRechercheTools(server, ctx);
 
@@ -113,11 +123,14 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
 
   // Vague 5 — Inbox + Comptaweb interactions + Sync référentiels (9 tools)
   registerInboxTools(server, ctx);
+  // #87 : dépôts de justifs (reject, update, attach → remboursement, share).
+  registerDepotsTools(server, ctx);
   registerComptawebClientTools(server, ctx);
   registerSyncReferentielsTools(server, ctx);
 
   // Phase 2 — Sync incrémentale Comptaweb (2 tools)
   registerSyncTools(server, ctx);
+  registerSuggestionsLienTools(server, ctx);
 
   // Lot 2 — Camps + Répartitions budgétaires (7 + 4 = 11 tools)
   registerCampsTools(server, ctx);
@@ -125,4 +138,10 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
 
   // Lot 4 — Vue Année (2 tools, lecture seule)
   registerAnneeTools(server, ctx);
+
+  // #89 — contrôle de clôture mensuelle (cloture_mois, lecture seule)
+  registerClotureTools(server, ctx);
+
+  // #88 — relance « justificatif manquant » (parité app ↔ MCP, 1 tool)
+  registerRelanceTools(server, ctx);
 }

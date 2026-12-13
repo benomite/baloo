@@ -1,19 +1,11 @@
-import {
-  listEcritures,
-  type EcritureFilters,
-} from '@/lib/services/ecritures';
+import type { EcritureFilters } from '@/lib/services/ecritures';
+import { buildEcrituresCsv } from '@/lib/services/ecritures-export';
 import { requireApiContext } from '@/lib/api/route-helpers';
-import { listCategories, listUnites, listModesPaiement, listActivites } from '@/lib/services/reference';
-import { formatAmountCsv, buildCsv } from '@/lib/csv';
 
 // Export CSV des écritures avec les mêmes filtres que la page
 // /ecritures. Renvoie un text/csv téléchargé directement par le
-// navigateur (Content-Disposition attachment).
-//
-// Limite à 10000 lignes pour éviter les exports gigantesques. Au-delà,
-// l'admin doit affiner ses filtres (période, type, etc.).
-
-const MAX_ROWS = 10_000;
+// navigateur (Content-Disposition attachment). Le CSV est construit par
+// `buildEcrituresCsv`, partagé avec le tool MCP `export_ecritures_csv`.
 
 export async function GET(request: Request) {
   const ctxR = await requireApiContext(request);
@@ -33,60 +25,10 @@ export async function GET(request: Request) {
     search: params.search || undefined,
     incomplete: params.incomplete === '1',
     from_bank: params.from_bank === '1',
-    limit: MAX_ROWS,
   };
 
   const { groupId, scopeUniteIds } = ctxR.ctx;
-  const [{ ecritures }, categories, unites, modesPaiement, activites] = await Promise.all([
-    listEcritures({ groupId, scopeUniteIds }, filters),
-    listCategories(),
-    listUnites({ groupId }),
-    listModesPaiement(),
-    listActivites({ groupId }),
-  ]);
-
-  // Maps id → label pour résoudre les FK dans le CSV (plus utile pour
-  // l'admin qui ouvre dans Excel).
-  const cat = new Map(categories.map((c) => [c.id, c.name]));
-  const un = new Map(unites.map((u) => [u.id, `${u.code} — ${u.name}`]));
-  const mp = new Map(modesPaiement.map((m) => [m.id, m.name]));
-  const ac = new Map(activites.map((a) => [a.id, a.name]));
-
-  const headers = [
-    'id',
-    'date',
-    'type',
-    'description',
-    'montant',
-    'unite',
-    'categorie',
-    'mode_paiement',
-    'activite',
-    'statut',
-    'numero_piece',
-    'comptaweb_id',
-    'justif_attendu',
-    'notes',
-  ];
-
-  const rows = ecritures.map((e) => [
-    e.id,
-    e.date_ecriture,
-    e.type,
-    e.description,
-    formatAmountCsv(e.amount_cents),
-    e.unite_id ? un.get(e.unite_id) ?? '' : '',
-    e.category_id ? cat.get(e.category_id) ?? '' : '',
-    e.mode_paiement_id ? mp.get(e.mode_paiement_id) ?? '' : '',
-    e.activite_id ? ac.get(e.activite_id) ?? '' : '',
-    e.status,
-    e.numero_piece ?? '',
-    e.comptaweb_ecriture_id ?? '',
-    e.justif_attendu ? 'oui' : 'non',
-    e.notes ?? '',
-  ]);
-
-  const csv = buildCsv(headers, rows);
+  const csv = await buildEcrituresCsv({ groupId, scopeUniteIds }, filters);
 
   const today = new Date().toISOString().slice(0, 10);
   return new Response(csv, {

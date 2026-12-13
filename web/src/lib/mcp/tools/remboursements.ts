@@ -14,6 +14,10 @@ import { resolveScopedUnite } from '@/lib/scope';
 import { REMBOURSEMENT_STATUSES } from '@/lib/types';
 import { formatAmount, parseAmount } from '@/lib/format';
 import { getDb } from '@/lib/db';
+import { getRemboursement } from '@/lib/services/remboursements';
+import { convertRemboursementToDepot } from '@/lib/services/remboursement-convert';
+import { createEcritureAndTerminer } from '@/lib/services/remboursement-link-flow';
+import { canConvertRemboursement } from '@/lib/actions/remboursements/convert-guard';
 import { logError } from '@/lib/log';
 import { SUBMIT_ROLES } from '@/lib/auth/access';
 
@@ -253,6 +257,76 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };
+    },
+  );
+
+  server.tool(
+    'convert_remboursement_to_depot',
+    'Convertit une demande de remboursement déposée par erreur en dépôt / justif d’écriture (statut terminal « converti », aucun email de refus). Trésorier uniquement, et seulement sur une demande « a_traiter » (non validée).',
+    {
+      id: z.string().describe('ID du remboursement (ex: RBT-2026-001)'),
+    },
+    async (params) => {
+      const rbt = await getRemboursement(rbtCtx, params.id);
+      if (!rbt || !canConvertRemboursement(ctx.role, rbt.status)) {
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  ok: false,
+                  error: 'Conversion possible seulement par le trésorier, sur une demande non validée.',
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      }
+      try {
+        const res = await convertRemboursementToDepot({ groupId: ctx.groupId }, params.id);
+        return { content: [{ type: 'text' as const, text: JSON.stringify({ ok: true, ...res }, null, 2) }] };
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: 'text' as const, text: JSON.stringify({ ok: false, error }, null, 2) }] };
+      }
+    },
+  );
+
+  server.tool(
+    'create_ecriture_remboursement',
+    'Crée l’écriture (brouillon) du virement d’une demande de remboursement, liée à la demande, puis la passe en « termine » (notification au soumetteur comme dans l’app). Seulement une fois le virement effectué. Trésorier / RG uniquement.',
+    {
+      id: z.string().describe('ID du remboursement (ex: RBT-2026-001)'),
+    },
+    async (params) => {
+      const out = (data: unknown) => ({
+        content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
+      });
+      if (!['tresorier', 'RG'].includes(ctx.role)) {
+        return out({ ok: false, error: 'Action réservée aux trésoriers / RG.' });
+      }
+      const userRow = await getDb()
+        .prepare('SELECT email, nom_affichage FROM users WHERE id = ?')
+        .get<{ email: string; nom_affichage: string | null }>(ctx.userId);
+      try {
+        const result = await createEcritureAndTerminer(
+          {
+            groupId: ctx.groupId,
+            role: ctx.role,
+            userId: ctx.userId,
+            email: userRow?.email ?? '',
+            name: userRow?.nom_affichage ?? null,
+            scopeUniteIds: ctx.scopeUniteIds ?? [],
+          },
+          params.id,
+        );
+        return out(result);
+      } catch (err) {
+        return out({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
     },
   );
 
