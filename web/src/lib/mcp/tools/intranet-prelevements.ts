@@ -92,24 +92,13 @@ export async function lignesBancairesPeriode(
   const to = decaler(au, MARGE_JOURS);
   const out: LigneBancaire[] = [];
 
-  // Lignes déjà liées à une écriture Baloo.
-  const { ecritures } = await listEcritures(
-    { groupId: ctx?.groupId ?? '', scopeUniteIds: ctx?.scopeUniteIds },
-    { date_debut: from, date_fin: to, limit: 5000 },
-  );
-  for (const e of ecritures) {
-    if (e.ligne_bancaire_id == null || e.type === 'transfert_interne') continue;
-    out.push({
-      id: `ecriture:${e.id}`,
-      date: e.date_ecriture,
-      libelle: e.libelle_origine ?? e.description,
-      montantCentimes: e.type === 'depense' ? e.amount_cents : -e.amount_cents,
-    });
-  }
-
   // Lignes Comptaweb pas encore rapprochées (montant bancaire : débit négatif).
+  // La sync crée aussi une écriture brouillon portant ligne_bancaire_id pour
+  // ces lignes : on garde une seule entrée par ligne bancaire, celle de Comptaweb.
   const cw = await withAutoReLogin((cfg) => listRapprochementBancaire(cfg));
+  const idsCw = new Set<string>();
   for (const l of cw.ecrituresBancaires) {
+    idsCw.add(String(l.id));
     if (l.dateOperation < from || l.dateOperation > to) continue;
     out.push({
       id: `cw:${l.id}`,
@@ -118,5 +107,31 @@ export async function lignesBancairesPeriode(
       montantCentimes: -l.montantCentimes,
     });
   }
+
+  // Lignes déjà liées à une écriture Baloo : une entrée par ligne bancaire
+  // (une ligne découpée en sous-lignes = plusieurs écritures, montants sommés).
+  const { ecritures } = await listEcritures(
+    { groupId: ctx?.groupId ?? '', scopeUniteIds: ctx?.scopeUniteIds },
+    { date_debut: from, date_fin: to, limit: 5000 },
+  );
+  const parLigne = new Map<string, LigneBancaire>();
+  for (const e of ecritures) {
+    if (e.ligne_bancaire_id == null || e.type === 'transfert_interne') continue;
+    const cle = String(e.ligne_bancaire_id);
+    if (idsCw.has(cle)) continue;
+    const montant = e.type === 'depense' ? e.amount_cents : -e.amount_cents;
+    const existante = parLigne.get(cle);
+    if (existante) {
+      existante.montantCentimes += montant;
+    } else {
+      parLigne.set(cle, {
+        id: `ecriture:${e.id}`,
+        date: e.date_ecriture,
+        libelle: e.libelle_origine ?? e.description,
+        montantCentimes: montant,
+      });
+    }
+  }
+  out.push(...parLigne.values());
   return out;
 }

@@ -49,4 +49,26 @@ describe('rapprocher_prelevements_national', () => {
     expect(out.debits_bancaires_sans_ligne_intranet.map((l: { id: string }) => l.id)).toEqual(['cw:7']);
     expect(out.lignes_intranet_sans_debit_bancaire).toHaveLength(1);
   });
+
+  it('une ligne bancaire désignée par une écriture brouillon et par Comptaweb n’apparaît qu’une fois', async () => {
+    m.prelevements = [];
+    m.ecritures = [
+      { id: 'e9', date_ecriture: '2026-10-10', description: 'x', libelle_origine: 'CB RESTO', type: 'depense', amount_cents: 3300, ligne_bancaire_id: 7 },
+      // ligne découpée en deux sous-lignes : une seule entrée, montants sommés
+      { id: 'e10', date_ecriture: '2026-10-12', description: 'a', libelle_origine: 'DSP2', type: 'depense', amount_cents: 1000, ligne_bancaire_id: 8 },
+      { id: 'e11', date_ecriture: '2026-10-12', description: 'b', libelle_origine: 'DSP2', type: 'depense', amount_cents: 500, ligne_bancaire_id: 8 },
+    ];
+    m.cw = [{ id: 7, dateOperation: '2026-10-10', montantCentimes: -3300, intitule: 'CB RESTO', sousLignes: [] }];
+
+    const tool = captureTools(registerIntranetPrelevementsTools)['rapprocher_prelevements_national'];
+    const res = (await tool.handler({ date_debut: '2026-10-01', date_fin: '2026-10-31' })) as {
+      content: { text: string }[];
+    };
+    const out = JSON.parse(res.content[0].text);
+    expect(out.debits_bancaires_sans_ligne_intranet).toHaveLength(2);
+    expect(out.debits_bancaires_sans_ligne_intranet.map((l: { id: string; montantCentimes: number }) => [l.id, l.montantCentimes])).toEqual([
+      ['cw:7', 3300],
+      ['ecriture:e10', 1500],
+    ]);
+  });
 });
