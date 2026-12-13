@@ -47,11 +47,6 @@ vi.mock('../../services/depots', async (importOriginal) => {
 vi.mock('../../services/justif-televersements', () => ({ resolveTeleversementsFromForm: vi.fn() }));
 vi.mock('@/lib/services/remboursement-ecriture-link', () => ({ setRembsEcritureLink: vi.fn() }));
 vi.mock('@/lib/services/inbox-rejets', () => ({ rejectSuggestion: vi.fn() }));
-vi.mock('@/lib/actions/remboursements/_helpers', () => ({
-  listTresorierEmails: vi.fn(),
-  deriveAppUrl: vi.fn(),
-}));
-vi.mock('@/lib/email/depot', () => ({ sendDepotCreatedEmail: vi.fn() }));
 vi.mock('@/lib/log', () => ({ logError: vi.fn() }));
 
 import { updateDepot } from '../depots';

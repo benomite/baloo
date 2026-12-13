@@ -52,7 +52,7 @@ export async function runFormAction(
 export const deriveAppUrl = resolveAppUrl;
 
 // Destinataires des notifications « générales » : partagé avec le MCP.
-export { listTresorierEmails } from '../../services/remboursement-demande';
+export { listTresorierEmails } from '../../services/demande-notifications';
 
 // Récupère IP + user agent depuis les headers Next.js (même règle que le
 // MCP, cf. `clientMetaFromHeaders`).

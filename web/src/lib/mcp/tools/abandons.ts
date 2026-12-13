@@ -8,7 +8,7 @@ import {
   canEditAbandon,
 } from '@/lib/services/abandons';
 import { formatAmount, parseAmount } from '@/lib/format';
-import { applyAbandonTransition } from '@/lib/services/abandon-transition';
+import { applyAbandonTransition, setAbandonCerfaEmis } from '@/lib/services/abandon-transition';
 import {
   AbandonAttestationError,
   declareAbandon,
@@ -18,7 +18,7 @@ import {
 import { ATTESTATION_RENONCIATION } from '@/lib/abandon-attestation';
 import { currentTimestamp } from '@/lib/ids';
 import { resolveDemandeOwner } from '@/lib/services/remboursement-demande';
-import { notifierAbandonCree } from '@/lib/services/abandon-notification';
+import { notifierAbandonCree } from '@/lib/services/demande-notifications';
 import { attachJustificatif, validateJustifAttachment } from '@/lib/services/justificatifs';
 import { resolveScopedUnite } from '@/lib/scope';
 import { getDb } from '@/lib/db';
@@ -86,7 +86,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
       "Déclare un abandon de frais (don à l'asso ouvrant droit à reçu fiscal), comme le formulaire de l'app :",
       "la feuille d'abandon est générée depuis ces informations et signée électroniquement par le donateur",
       "(attestation obligatoire) ; rien à télécharger ni à scanner. L'année fiscale suit la date, les",
-      'trésoriers / RG sont prévenus. La déclaration appartient au compte du groupe qui porte l’email du',
+      'trésoriers sont prévenus (sauf toi). La déclaration appartient au compte du groupe qui porte l’email du',
       "donateur (elle apparaît dans ses « Mes demandes ») ; sans email ou sans compte, elle t'appartient.",
       'Justificatifs facultatifs, en base64 (au-delà d’environ 4 Mo, dépose-les via l’app).',
     ].join(' '),
@@ -181,7 +181,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'transition_abandon',
-    'Change le statut d’un abandon de frais en appliquant les règles de workflow. Statuts possibles : valide, envoye_national, refuse. La validation (valide) signe électroniquement la feuille au nom du trésorier / RG et la régénère, comme dans l’app. Pour changer le statut, utilisez ce tool plutôt que `update_abandon`.',
+    'Change le statut d’un abandon de frais en appliquant les règles de workflow. Statuts possibles : valide, envoye_national, refuse. La validation (valide) signe électroniquement la feuille au nom du trésorier / RG et la régénère, comme dans l’app ; le demandeur est prévenu par email de chaque décision. Pour changer le statut, utilisez ce tool plutôt que `update_abandon`.',
     {
       id: z.string().describe("ID de l'abandon (ex: ABF-2026-001)"),
       target_status: z.enum(['valide', 'envoye_national', 'refuse'] as const).describe('Statut cible'),
@@ -237,8 +237,11 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
     async (params) => {
       const text =(t: string) => ({ content: [{ type: 'text' as const, text: t }] });
       const {
-        id, prenom, nom, email, montant, date_depense, nature, unite_id, notes, attestation, ...meta
+        id, prenom, nom, email, montant, date_depense, nature, unite_id, notes, attestation,
+        cerfa_emis, cerfa_emis_at, ...meta
       } = params;
+      // CERFA émis : traité après les autres champs, par le service de l'app.
+      const metaPatch = cerfa_emis === undefined ? { ...meta, cerfa_emis_at } : meta;
 
       const touchesFields = [prenom, nom, email, montant, date_depense, nature, unite_id].some(
         (v) => v !== undefined,
@@ -276,11 +279,19 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           notes: notes !== undefined ? notes : existing.notes,
         }, { attestation, clientMeta: ctx.clientMeta });
         if (!updated) return text(`Abandon ${id} a changé de statut entre-temps, rien modifié.`);
-        if (Object.values(meta).some((v) => v !== undefined)) {
-          updated = await updateAbandon(abandonCtx, id, meta);
+        if (Object.values(metaPatch).some((v) => v !== undefined)) {
+          updated = await updateAbandon(abandonCtx, id, metaPatch);
         }
       } else {
-        updated = await updateAbandon(abandonCtx, id, { ...meta, notes });
+        updated = await updateAbandon(abandonCtx, id, { ...metaPatch, notes });
+      }
+
+      // Même service que l'app : rôle trésorier / RG, et le demandeur est
+      // prévenu quand le reçu est émis (#73).
+      if (updated && cerfa_emis !== undefined) {
+        const r = await setAbandonCerfaEmis(ctx, id, cerfa_emis, { at: cerfa_emis_at });
+        if (!r.ok) return text(r.message);
+        updated = r.abandon;
       }
 
       if (!updated) return text(`Abandon ${id} introuvable.`);

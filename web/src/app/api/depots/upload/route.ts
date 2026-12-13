@@ -66,7 +66,7 @@ export async function POST(request: Request) {
 
   if (parsed.data.ecriture_id) {
     try {
-      await attachDepotToEcriture({ groupId }, created.id, parsed.data.ecriture_id);
+      await attachDepotToEcriture({ groupId, userId }, created.id, parsed.data.ecriture_id);
       attached = { ecriture_id: parsed.data.ecriture_id };
     } catch (err) {
       attachError = err instanceof Error ? err.message : 'Attach failed';
