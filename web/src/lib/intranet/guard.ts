@@ -19,6 +19,9 @@ export const ALLOWED_PAGES = {
   journalStructure: '/Comptabilite/JournalStructure.aspx',
   extractionPaiements: '/Comptabilite/ExtractionPaiements.aspx',
   syntheseJournauxFamille: '/Comptabilite/SyntheseJournauxFamille.aspx',
+  // #156 — pages de pilotage (lecture seule, filtres et exports seulement).
+  benevolatValorise: '/Comptabilite/CalculBenevolatValorise.aspx',
+  prestationActivites: '/Comptabilite/CalculPrestationActivites.aspx',
 } as const;
 
 export type IntranetPageKey = keyof typeof ALLOWED_PAGES;
