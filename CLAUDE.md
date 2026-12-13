@@ -63,6 +63,9 @@ Le MCP Baloo expose les outils suivants :
 **Client Comptaweb** :
 - `cw_list_rapprochement_bancaire` — lignes bancaires non rapprochées et écritures comptables non rapprochées, avec sous-lignes DSP2.
 
+**Intranet SGDF (lecture seule, #112)** :
+- `intranet_connexion` — ouvre la session Intranet (même compte SGDF que Comptaweb) et dit si elle fonctionne (groupe, utilisateur) ; ne lit aucune donnée métier. Le client (`web/src/lib/intranet/`) n'atteint qu'une liste blanche de pages et n'envoie que des postbacks de filtre / recherche / export. Échantillons anonymisés pour les parseurs : `pnpm intranet:echantillons` (à lancer à la main, jamais en CI).
+
 **Sync incrémentale Comptaweb** (Phase 2 pivot miroir strict — ADR-032) :
 - `sync_run({force?})` — lance un cycle de sync : promeut les `pending_sync` en `mirror` par match `cw_numero_piece`, maintient les drafts depuis les lignes bancaires non rapprochées, détecte les divergents, et synchronise la caisse depuis Comptaweb (mouvements + solde CW, `caisse` dans le résultat). Throttle 15 min par défaut (bypass via `force=true`). Verrou running < 60 s par groupe.
 - `sync_status()` — état courant : dernier run, is_running, stale, throttle_until. Utile pour décider si appeler `sync_run` avant un autre tool comptable.
