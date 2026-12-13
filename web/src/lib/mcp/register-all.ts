@@ -26,6 +26,7 @@ import { registerSyncTools } from './tools/sync';
 import { registerCampsTools } from './tools/camps';
 import { registerRepartitionsTools } from './tools/repartitions';
 import { registerAnneeTools } from './tools/annee';
+import { registerClotureTools } from './tools/cloture';
 
 // #61 : +3 tools caisse ↔ Comptaweb (list_mouvements_caisse_baloo_only,
 // push_mouvement_caisse_comptaweb, rapprocher_mouvement_caisse_comptaweb). La caisse suit le modèle des
@@ -116,4 +117,7 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
 
   // Lot 4 — Vue Année (2 tools, lecture seule)
   registerAnneeTools(server, ctx);
+
+  // #89 — contrôle de clôture mensuelle (cloture_mois, lecture seule)
+  registerClotureTools(server, ctx);
 }
