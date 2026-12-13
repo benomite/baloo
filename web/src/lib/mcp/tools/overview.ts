@@ -13,7 +13,7 @@ function exerciceValide(s: string): boolean {
 export function registerOverviewTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'vue_ensemble',
-    "Vue d'ensemble de la trésorerie d'UN exercice (sept → août) : totaux dépenses / recettes / solde, ventilation par unité et par catégorie, remboursements en attente, alertes, dernier import. Ne donne PAS de soldes par compte bancaire. Exercice courant par défaut ; la réponse indique l'exercice couvert (`exercice`).",
+    "Vue d'ensemble de la trésorerie d'UN exercice (sept → août) : totaux dépenses / recettes / solde, ventilation par unité et par catégorie, remboursements en attente, alertes, dernier import. Ne détaille pas le solde de chaque compte bancaire. Exercice courant par défaut ; la réponse indique l'exercice couvert (`exercice`).",
     {
       exercice: z
         .string()
