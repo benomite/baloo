@@ -32,6 +32,8 @@ Un groupe SGDF typique = 80 à 150 inscrits, dont ~60-80 jeunes + chefs/cheftain
 
 Le MCP Baloo expose les outils suivants :
 
+**Tous les `list_*` / `cw_list_*` ont la même forme** (#132) : entrée `limit` (défaut 50, max 500) et `offset` (défaut 0) ; réponse `{ items, total, limit, offset, has_more, source }`. `source` = `baloo` (données propres à Baloo), `comptaweb_copy` (copie locale de Comptaweb : `last_sync_at` donne la dernière sync réussie, `null` si jamais) ou `comptaweb_live` (lu en direct dans Comptaweb). Des clés annexes (soldes, totaux, `summary`) peuvent s'ajouter à côté. Code : `web/src/lib/mcp/paging.ts`.
+
 **Compta opérationnelle** :
 - `vue_ensemble` — état global de la trésorerie (à appeler en début de session).
 - `que_faire` — « que dois-je faire maintenant ? » en un appel : tâches en retard et échéances proches, sync Comptaweb (divergentes, à relancer), remboursements / abandons / dépôts en attente, brouillons à compléter, écritures sans justificatif. Classé par urgence, compteurs + premiers items ; chaque item dit ce qui est attendu et le tool qui le règle. Suite via `offset` ou `categorie`.

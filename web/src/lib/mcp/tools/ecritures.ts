@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, envelopeOfPage, listResult, lastSuccessfulSyncAt } from '../paging';
 import { listEcritures, updateEcriture, batchUpdateEcritures } from '@/lib/services/ecritures';
 import { buildEcrituresCsv } from '@/lib/services/ecritures-export';
 import { ventilateDraft, VENTILATE_MESSAGES } from '@/lib/services/ecritures-ventilate';
@@ -47,8 +48,7 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
             "remplace l'ancien filtre unmatched_only (qui regardait comptaweb_synced=0).",
         ),
       search: z.string().optional(),
-      limit: z.number().int().min(1).max(500).default(50),
-      offset: z.number().int().min(0).optional(),
+      ...PAGING_SHAPE,
     },
     async (params) => {
       const { status, comptaweb_ecriture_id, pending_only, ...rest } = params;
@@ -74,21 +74,12 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
           )
         : result.ecritures;
 
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: JSON.stringify(
-              {
-                ecritures,
-                total: comptaweb_ecriture_id ? ecritures.length : result.total,
-              },
-              null,
-              2,
-            ),
-          },
-        ],
-      };
+      return listResult(
+        envelopeOfPage(ecritures, comptaweb_ecriture_id ? ecritures.length : result.total, rest, {
+          source: 'comptaweb_copy',
+          lastSyncAt: await lastSuccessfulSyncAt(ctx.groupId),
+        }),
+      );
     },
   );
 

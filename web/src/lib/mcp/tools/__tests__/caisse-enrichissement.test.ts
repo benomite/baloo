@@ -65,7 +65,10 @@ type Liste = {
   solde_comptaweb: string | null;
   solde_comptaweb_erreur?: string;
   total: number;
-  mouvements: Array<Record<string, unknown> & { id: string }>;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  items: Array<Record<string, unknown> & { id: string }>;
 };
 
 async function lister(params: Record<string, unknown> = {}): Promise<Liste> {
@@ -74,7 +77,7 @@ async function lister(params: Record<string, unknown> = {}): Promise<Liste> {
 }
 
 async function ids(params: Record<string, unknown>): Promise<string[]> {
-  return (await lister(params)).mouvements.map((m) => m.id);
+  return (await lister(params)).items.map((m) => m.id);
 }
 
 async function row(id: string) {
@@ -88,10 +91,10 @@ describe('#62 list_mouvements_caisse — filtres, états, soldes', () => {
 
   it('dérive mirror / pending / draft et exclut les archivés', async () => {
     const r = await lister();
-    const etat = Object.fromEntries(r.mouvements.map((m) => [m.id, m.etat]));
+    const etat = Object.fromEntries(r.items.map((m) => [m.id, m.etat]));
     expect(etat).toEqual({ 'CAI-A': 'draft', 'CAI-B': 'mirror', 'CAI-C': 'pending' });
     expect(r.total).toBe(3);
-    expect(r.mouvements.find((m) => m.id === 'CAI-A')?.category_name).toBe('Alimentation');
+    expect(r.items.find((m) => m.id === 'CAI-A')?.category_name).toBe('Alimentation');
   });
 
   it('applique chaque filtre de list_ecritures', async () => {
@@ -114,8 +117,11 @@ describe('#62 list_mouvements_caisse — filtres, états, soldes', () => {
 
   it('pagine avec limit / offset et compte le total filtré', async () => {
     const r = await lister({ limit: 1, offset: 1 });
-    expect(r.mouvements.map((m) => m.id)).toEqual(['CAI-B']);
+    expect(r.items.map((m) => m.id)).toEqual(['CAI-B']);
     expect(r.total).toBe(3);
+    expect(r.limit).toBe(1);
+    expect(r.offset).toBe(1);
+    expect(r.has_more).toBe(true);
   });
 
   it('le solde Baloo est celui de la caisse, pas celui de la période filtrée', async () => {
@@ -130,7 +136,7 @@ describe('#62 list_mouvements_caisse — filtres, états, soldes', () => {
     expect(r.solde_comptaweb).toBeNull();
     expect(r.solde_comptaweb_erreur).toMatch(/session expirée/);
     expect(r.solde_baloo).toMatch(/2,00/);
-    expect(r.mouvements).toHaveLength(3);
+    expect(r.items).toHaveLength(3);
 
     const ok = await lister();
     expect(ok.solde_comptaweb).toMatch(/75,00/);

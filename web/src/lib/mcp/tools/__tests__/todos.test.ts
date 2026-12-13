@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems, parseEnvelope } from './test-helpers';
 import { registerTodoTools } from '../todos';
 
 const FAKE = {
@@ -38,8 +38,27 @@ describe('todos tools (Vague 2)', () => {
 
   it('list_todos retourne un JSON parsable', async () => {
     const r = await tools.list_todos.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string }>;
+    const parsed = parseItems<{ id: string }>(r);
     expect(parsed[0].id).toBe('TODO-2026-001');
+  });
+
+  it('list_todos (auparavant sans borne) pagine : limit, offset, total, has_more', async () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ ...FAKE, id: `TODO-${i}` }));
+    const { listTodos } = await import('@/lib/services/todos');
+    vi.mocked(listTodos).mockResolvedValue(many as never);
+
+    const p1 = parseEnvelope<{ id: string }>(await tools.list_todos.handler({ limit: 3 }));
+    expect(p1.items.map((t) => t.id)).toEqual(['TODO-0', 'TODO-1', 'TODO-2']);
+    expect(p1).toMatchObject({ total: 7, limit: 3, offset: 0, has_more: true, source: 'baloo' });
+
+    const p3 = parseEnvelope<{ id: string }>(await tools.list_todos.handler({ limit: 3, offset: 6 }));
+    expect(p3.items.map((t) => t.id)).toEqual(['TODO-6']);
+    expect(p3).toMatchObject({ total: 7, offset: 6, has_more: false });
+
+    // Sans paramètre : défaut 50 (tout tient ici).
+    const all = parseEnvelope(await tools.list_todos.handler({}));
+    expect(all).toMatchObject({ total: 7, limit: 50, offset: 0, has_more: false });
+    expect(all.items).toHaveLength(7);
   });
 
   it('create_todo confirme la création', async () => {

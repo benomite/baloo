@@ -116,7 +116,9 @@ describe('MCP — transfert interne et caisse', () => {
   it('list_retraits_especes liste les retraits en attente', async () => {
     svc.listRetraits.mockResolvedValue([{ ...RETRAIT, status: 'saisi' }]);
     const r = await retraits.list_retraits_especes.handler({ limit: 10 });
-    expect(svc.listRetraits).toHaveBeenCalledWith({ groupId: 'g-test' }, { limit: 10 });
-    expect((parseToolResult(r) as Array<{ id: string }>)[0].id).toBe('CAI-9');
+    expect(svc.listRetraits).toHaveBeenCalledWith({ groupId: 'g-test' }, { limit: 100000 });
+    const env = parseToolResult(r) as { items: Array<{ id: string }>; limit: number; total: number };
+    expect(env.items[0].id).toBe('CAI-9');
+    expect(env.limit).toBe(10);
   });
 });

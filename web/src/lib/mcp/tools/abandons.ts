@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, FETCH_ALL, paginate, listResult } from '../paging';
 import {
   listAbandons,
   updateAbandon,
@@ -71,12 +72,12 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
       annee_fiscale: z.string().optional().describe('Filtrer par année fiscale (ex: "2025")'),
       donateur: z.string().optional(),
       status: ABANDON_STATUS.optional(),
-      limit: z.number().int().min(1).max(500).default(50),
+      ...PAGING_SHAPE,
     },
-    async (params) => {
-      const rows = await listAbandons(abandonCtx, params);
-      const result = rows.map((r) => ({ ...r, montant: formatAmount(r.amount_cents) }));
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+    async ({ limit, offset, ...filters }) => {
+      const rows = await listAbandons(abandonCtx, { ...filters, limit: FETCH_ALL });
+      const items = rows.map((r) => ({ ...r, montant: formatAmount(r.amount_cents) }));
+      return listResult(paginate(items, { limit, offset }));
     },
   );
 

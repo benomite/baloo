@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, FETCH_ALL, paginate, listResult } from '../paging';
 import { listRemboursements, updateRemboursement } from '@/lib/services/remboursements';
 import { applyRemboursementTransition } from '@/lib/services/remboursement-transition';
 import {
@@ -86,12 +87,12 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
       unite_id: z.string().optional(),
       demandeur: z.string().optional().describe('Filtrer par nom du demandeur (recherche partielle)'),
       search: z.string().optional().describe('Recherche dans demandeur, nature et notes'),
-      limit: z.number().int().min(1).max(500).default(50),
+      ...PAGING_SHAPE,
     },
-    async (params) => {
-      const rows = await listRemboursements(rbtCtx, params);
-      const result = rows.map((r) => ({ ...r, montant: formatAmount(r.amount_cents) }));
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+    async ({ limit, offset, ...filters }) => {
+      const rows = await listRemboursements(rbtCtx, { ...filters, limit: FETCH_ALL });
+      const items = rows.map((r) => ({ ...r, montant: formatAmount(r.amount_cents) }));
+      return listResult(paginate(items, { limit, offset }));
     },
   );
 

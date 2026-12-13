@@ -45,6 +45,27 @@ export function captureTools(
   return tools;
 }
 
+// Enveloppe commune des tools `list_*` (#132) : items, total, limit, offset, has_more, source.
+export interface ListEnvelopeResult<T = unknown> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  source: 'baloo' | 'comptaweb_copy' | 'comptaweb_live';
+  last_sync_at?: string | null;
+  [extra: string]: unknown;
+}
+
+export function parseEnvelope<T = unknown>(result: unknown): ListEnvelopeResult<T> {
+  return parseToolResult(result) as ListEnvelopeResult<T>;
+}
+
+// Les éléments d'une liste, sans l'enveloppe.
+export function parseItems<T = unknown>(result: unknown): T[] {
+  return parseEnvelope<T>(result).items;
+}
+
 // Parse le JSON renvoyé par un tool (content: [{ type: 'text', text: '<json>' }])
 // pour faciliter les assertions. Si le texte n'est pas du JSON valide,
 // retourne la chaîne brute (cas messages de confirmation).

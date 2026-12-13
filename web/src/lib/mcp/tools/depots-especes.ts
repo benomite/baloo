@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, FETCH_ALL, paginate, listResult } from '../paging';
 import {
   listDepotsEspeces,
   attachDepotEspecesToEcriture,
@@ -14,16 +15,16 @@ export function registerDepotsEspecesTools(server: McpServer, ctx: McpContext) {
     "Liste les dépôts d'espèces (caisse → banque) avec statut de rapprochement.",
     {
       pending_only: z.boolean().optional().describe('Si true, ne retourne que les dépôts non rapprochés'),
-      limit: z.number().int().min(1).max(500).default(50),
+      ...PAGING_SHAPE,
     },
-    async (params) => {
-      const rows = await listDepotsEspeces({ groupId: ctx.groupId }, params);
-      const result = rows.map((r) => ({
+    async ({ limit, offset, ...filters }) => {
+      const rows = await listDepotsEspeces({ groupId: ctx.groupId }, { ...filters, limit: FETCH_ALL });
+      const items = rows.map((r) => ({
         ...r,
         total: formatAmount(r.total_amount_cents),
         rapproche: r.ecriture_id != null,
       }));
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+      return listResult(paginate(items, { limit, offset }));
     },
   );
 

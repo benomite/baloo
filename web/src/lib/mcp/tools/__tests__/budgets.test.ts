@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerBudgetTools } from '../budgets';
 
 const FAKE_BUDGET = {
@@ -62,7 +62,7 @@ describe('budgets tools (Vague 2 + Lot 3)', () => {
 
   it('list_budgets retourne un JSON parsable', async () => {
     const r = await tools.list_budgets.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string }>;
+    const parsed = parseItems<{ id: string }>(r);
     expect(parsed[0].id).toBe('bdg-g-2025-2026');
   });
 
@@ -86,11 +86,11 @@ describe('budgets tools (Vague 2 + Lot 3)', () => {
   it('list_budget_lignes retourne lignes + totaux formatés', async () => {
     const r = await tools.list_budget_lignes.handler({ budget_id: 'bdg-g-2025-2026' });
     const parsed = parseToolResult(r) as {
-      lignes: Array<{ id: string; montant: string }>;
+      items: Array<{ id: string; montant: string }>;
       total_depenses: string;
       solde: string;
     };
-    expect(parsed.lignes[0].montant).toMatch(/19000,00/);
+    expect(parsed.items[0].montant).toMatch(/19000,00/);
     expect(parsed.total_depenses).toMatch(/19000,00/);
     expect(parsed.solde).toMatch(/-19000,00/);
   });
