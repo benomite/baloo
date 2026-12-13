@@ -31,6 +31,13 @@ type Res = { ok: boolean; error?: string; [k: string]: unknown };
 const run = async (tools: ReturnType<typeof captureTools>, name: string, input: Record<string, unknown>) =>
   parseToolResult(await tools[name].handler(input)) as Res;
 
+// Échec = résultat MCP `isError: true` + message texte (#131).
+const fail = async (tools: ReturnType<typeof captureTools>, name: string, input: Record<string, unknown>) => {
+  const r = (await tools[name].handler(input)) as { isError?: boolean; content: Array<{ text: string }> };
+  expect(r.isError).toBe(true);
+  return r.content[0].text;
+};
+
 describe('remboursements : convertir en dépôt / créer l’écriture (#87)', () => {
   beforeEach(() => vi.clearAllMocks());
   const tresorier = captureTools(registerRemboursementTools);
@@ -43,14 +50,13 @@ describe('remboursements : convertir en dépôt / créer l’écriture (#87)', (
 
   it('convert_remboursement_to_depot refuse une demande déjà validée', async () => {
     svc.getRemboursement.mockResolvedValueOnce({ id: 'R1', status: 'valide_tresorier' });
-    const r = await run(tresorier, 'convert_remboursement_to_depot', { id: 'R1' });
-    expect(r.ok).toBe(false);
+    expect(await fail(tresorier, 'convert_remboursement_to_depot', { id: 'R1' })).toContain('Conversion impossible');
     expect(svc.convert).not.toHaveBeenCalled();
   });
 
   it('convert_remboursement_to_depot est réservé au trésorier (pas RG)', async () => {
     const rg = captureTools(registerRemboursementTools, { role: 'RG' });
-    expect((await run(rg, 'convert_remboursement_to_depot', { id: 'R1' })).ok).toBe(false);
+    await fail(rg, 'convert_remboursement_to_depot', { id: 'R1' });
     expect(svc.convert).not.toHaveBeenCalled();
   });
 
@@ -68,14 +74,12 @@ describe('remboursements : convertir en dépôt / créer l’écriture (#87)', (
       ok: false,
       error: "L'écriture comptable ne se crée qu'une fois le virement effectué.",
     });
-    const r = await run(tresorier, 'create_ecriture_remboursement', { id: 'R1' });
-    expect(r.ok).toBe(false);
-    expect(r.error).toMatch(/virement effectué/);
+    expect(await fail(tresorier, 'create_ecriture_remboursement', { id: 'R1' })).toMatch(/virement effectué/);
   });
 
   it('create_ecriture_remboursement est refusé hors trésorier / RG', async () => {
     const chef = captureTools(registerRemboursementTools, { role: 'chef' });
-    expect((await run(chef, 'create_ecriture_remboursement', { id: 'R1' })).ok).toBe(false);
+    expect(await fail(chef, 'create_ecriture_remboursement', { id: 'R1' })).toContain('Accès refusé');
     expect(svc.createAndTerminer).not.toHaveBeenCalled();
   });
 });

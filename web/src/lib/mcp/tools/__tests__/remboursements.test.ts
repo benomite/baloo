@@ -98,8 +98,7 @@ describe('remboursements tools (Vague 3 + parité MCP)', () => {
       id: 'RBT-2026-001',
       target_status: 'valide_tresorier',
     });
-    const parsed = parseToolResult(r) as { ok: boolean; reason: string };
-    expect(parsed.ok).toBe(false);
-    expect(parsed.reason).toBe('wrong_role');
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolResult(r) as string).toContain('Action réservée aux rôles : tresorier / RG.');
   });
 });

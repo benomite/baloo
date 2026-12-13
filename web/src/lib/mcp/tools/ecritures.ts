@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError, toolError } from '../errors';
 import { listEcritures, updateEcriture, batchUpdateEcritures } from '@/lib/services/ecritures';
 import { buildEcrituresCsv } from '@/lib/services/ecritures-export';
 import { ventilateDraft, VENTILATE_MESSAGES } from '@/lib/services/ecritures-ventilate';
@@ -196,7 +197,7 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
       }
       const updated = await updateEcriture(ecritureCtx, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Écriture ${id} introuvable.` }] };
+        return notFoundError('Écriture', id, 'list_ecritures');
       }
       return {
         content: [
@@ -313,7 +314,10 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
       }));
       const result = await ventilateDraft(ecritureCtx, id, lignes);
       if (!result.ok && result.reason) {
-        return { content: [{ type: 'text' as const, text: VENTILATE_MESSAGES[result.reason] }] };
+        return toolError(
+          VENTILATE_MESSAGES[result.reason],
+          'Vérifie id (list_ecritures) et les ventilations : somme = total de l’écriture, écriture encore en brouillon.',
+        );
       }
       return {
         content: [
@@ -389,7 +393,10 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
         })),
       });
       if (!result.ok) {
-        return { content: [{ type: 'text' as const, text: result.message }], isError: true };
+        return toolError(
+          result.message,
+          'Vérifie cible_id et absorbes_ids avec list_ecritures(pending_only=true) : uniquement des brouillons du même groupe.',
+        );
       }
       return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
     },

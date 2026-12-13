@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError } from '../errors';
 import { listCartes, createCarte, updateCarte } from '@/lib/services/cartes';
 
 export function registerCarteTools(server: McpServer, ctx: McpContext) {
@@ -50,7 +51,7 @@ export function registerCarteTools(server: McpServer, ctx: McpContext) {
     async ({ id, ...patch }) => {
       const updated = await updateCarte({ groupId: ctx.groupId }, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Carte ${id} introuvable.` }] };
+        return notFoundError('Carte', id, 'list_cartes');
       }
       return { content: [{ type: 'text' as const, text: `Carte ${updated.id} mise à jour.` }] };
     },

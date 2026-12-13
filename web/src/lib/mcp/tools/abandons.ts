@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { forbiddenError, invalidArgError, notFoundError, serviceError, toolError } from '../errors';
 import {
   listAbandons,
   updateAbandon,
@@ -104,8 +105,12 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
     },
     async (params) => {
       const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
-      if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) return text('Action non autorisée pour ton rôle.');
-      if (params.attestation !== true) return text(new AbandonAttestationError().message);
+      if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) {
+        return forbiddenError('déclarer un abandon de frais', 'aux rôles qui peuvent déposer une demande');
+      }
+      if (params.attestation !== true) {
+        return invalidArgError('attestation', 'true, donné par le donateur lui-même (ne jamais le cocher à sa place)');
+      }
 
       let amount_cents: number;
       let unite_id: string | null;
@@ -118,7 +123,10 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           validateJustifAttachment({ filename: f.filename, size: f.content.length, mime_type: f.mime_type });
         }
       } catch (err) {
-        return text(err instanceof Error ? err.message : String(err));
+        return serviceError(
+          err,
+          'Vérifie montant (format "42,50"), unite_id (list_unites) et les justificatifs (nom avec extension, ≤ 4 Mo).',
+        );
       }
 
       const prenom = params.prenom.trim();
@@ -146,7 +154,9 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           ctx.clientMeta,
         );
       } catch (err) {
-        if (err instanceof AbandonAttestationError) return text(err.message);
+        if (err instanceof AbandonAttestationError) {
+          return invalidArgError('attestation', 'true, donné par le donateur lui-même');
+        }
         throw err;
       }
 
@@ -206,6 +216,12 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
         { ...opts, clientMeta: ctx.clientMeta },
       );
 
+      if (!result.ok) {
+        return toolError(
+          result.message,
+          'Vérifie le statut actuel avec list_abandons et le rôle (trésorier / RG), puis relance.',
+        );
+      }
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };
@@ -250,19 +266,25 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
       if (touchesFields) {
         const existing = await getAbandon(abandonCtx, id);
-        if (!existing) return text(`Abandon ${id} introuvable.`);
+        if (!existing) return notFoundError('Abandon', id, 'list_abandons');
         const isAdmin = ctx.role === 'tresorier' || ctx.role === 'RG';
         const isOwner =
           !!existing.submitted_by_user_id && existing.submitted_by_user_id === ctx.userId;
         if (!canEditAbandon(existing.status, { isAdmin, isOwner })) {
-          return text(
+          return toolError(
             `Abandon ${id} non modifiable : statut « ${existing.status} » (seul « a_traiter » est éditable, par le demandeur ou un trésorier/RG).`,
+            'Pour changer le statut utilise transition_abandon ; les notes et métadonnées restent modifiables seules.',
           );
         }
         const newPrenom = prenom ?? existing.prenom;
         const newNom = nom ?? existing.nom;
         const date = date_depense ?? existing.date_depense;
-        if (attestation !== true) return text(new AbandonAttestationError().message);
+        if (attestation !== true) {
+          return invalidArgError(
+            'attestation',
+            'true pour modifier un champ métier (le donateur re-signe lui-même la feuille régénérée)',
+          );
+        }
         updated = await reviseAbandon(await resolveActor(), id, {
           donateur:
             prenom !== undefined || nom !== undefined
@@ -278,7 +300,12 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           annee_fiscale: date_depense !== undefined ? date.slice(0, 4) : existing.annee_fiscale,
           notes: notes !== undefined ? notes : existing.notes,
         }, { attestation, clientMeta: ctx.clientMeta });
-        if (!updated) return text(`Abandon ${id} a changé de statut entre-temps, rien modifié.`);
+        if (!updated) {
+          return toolError(
+            `Abandon ${id} a changé de statut entre-temps, rien modifié.`,
+            'Relis-le avec list_abandons puis relance si besoin.',
+          );
+        }
         if (Object.values(metaPatch).some((v) => v !== undefined)) {
           updated = await updateAbandon(abandonCtx, id, metaPatch);
         }
@@ -290,11 +317,15 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
       // prévenu quand le reçu est émis (#73).
       if (updated && cerfa_emis !== undefined) {
         const r = await setAbandonCerfaEmis(ctx, id, cerfa_emis, { at: cerfa_emis_at });
-        if (!r.ok) return text(r.message);
+        if (!r.ok) {
+          return r.reason === 'not_found'
+            ? notFoundError('Abandon', id, 'list_abandons')
+            : forbiddenError('marquer le CERFA émis', 'aux trésoriers / RG');
+        }
         updated = r.abandon;
       }
 
-      if (!updated) return text(`Abandon ${id} introuvable.`);
+      if (!updated) return notFoundError('Abandon', id, 'list_abandons');
       return text(
         JSON.stringify({ ...updated, montant: formatAmount(updated.amount_cents) }, null, 2),
       );

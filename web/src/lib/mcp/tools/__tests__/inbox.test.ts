@@ -102,9 +102,29 @@ describe('inbox tools (Vague 5)', () => {
 
   it('inbox_unlink remonte l’erreur sans planter', async () => {
     const r = await tools.inbox_unlink.handler({ depot_id: 'JUS-ABSENT' });
-    const parsed = parseToolResult(r) as { ok: boolean; error: string };
-    expect(parsed.ok).toBe(false);
-    expect(parsed.error).toContain('introuvable');
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    const txt = parseToolResult(r) as string;
+    expect(txt).toContain('Dépôt JUS-ABSENT introuvable.');
+    // Dit quoi faire, pas seulement ce qui a échoué.
+    expect(txt).toContain('depot_id');
+  });
+
+  it('inbox_link : un refus du service est une erreur (isError) qui dit quoi vérifier', async () => {
+    const { attachDepotToEcriture } = await import('@/lib/services/depots');
+    vi.mocked(attachDepotToEcriture).mockRejectedValueOnce(new Error('Dépôt JUS-9 déjà rattaché.'));
+    const r = await tools.inbox_link.handler({ ecriture_id: 'DEP-001', depot_id: 'JUS-9' });
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    const txt = parseToolResult(r) as string;
+    expect(txt).toContain('Dépôt JUS-9 déjà rattaché.');
+    expect(txt).toContain('inbox_list_orphan_justifs');
+  });
+
+  it('inbox_suggest_matches : la combinaison invalide est une erreur qui nomme les arguments', async () => {
+    const r = await tools.inbox_suggest_matches.handler({});
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    const txt = parseToolResult(r) as string;
+    expect(txt).toContain('ecriture_id');
+    expect(txt).toContain('depot_id');
   });
 
   it('inbox_auto_match renvoie les paires liées', async () => {

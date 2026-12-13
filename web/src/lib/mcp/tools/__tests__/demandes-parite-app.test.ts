@@ -195,7 +195,8 @@ describe('#78 — refus via le MCP : motif obligatoire', () => {
         target_status: 'refuse',
         motif,
       });
-      expect(parseToolResult(r)).toMatchObject({ ok: false, reason: 'motif_required' });
+      expect((r as { isError?: boolean }).isError).toBe(true);
+      expect(parseToolResult(r)).toContain('Motif de refus requis.');
     }
     const row = await testDb
       .prepare('SELECT status FROM remboursements WHERE id = ?')
@@ -225,7 +226,8 @@ describe('#78 — refus via le MCP : motif obligatoire', () => {
     ) as { id: string };
 
     const r = await tools.transition_abandon.handler({ id: created.id, target_status: 'refuse' });
-    expect(parseToolResult(r)).toMatchObject({ ok: false, reason: 'motif_required' });
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolResult(r)).toContain('Motif de refus requis.');
     const row = await testDb
       .prepare('SELECT status FROM abandons_frais WHERE id = ?')
       .get<{ status: string }>(created.id);

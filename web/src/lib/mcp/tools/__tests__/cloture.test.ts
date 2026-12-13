@@ -85,8 +85,9 @@ describe('cloture_mois (MCP)', () => {
 
   it('est refusé hors trésorier / RG (comme requireAdmin sur la page)', async () => {
     const chef = captureTools(registerClotureTools, { role: 'chef' });
-    const r = parseToolResult(await chef.cloture_mois.handler({ mois: '2026-03' }));
-    expect(r).toEqual({ ok: false, error: 'Action réservée aux trésoriers / RG.' });
+    const res = (await chef.cloture_mois.handler({ mois: '2026-03' })) as { isError?: boolean };
+    expect(res.isError).toBe(true);
+    expect(parseToolResult(res)).toContain('réservé aux trésoriers / RG');
   });
 
   it('un mois sans blocage est clôturable', async () => {

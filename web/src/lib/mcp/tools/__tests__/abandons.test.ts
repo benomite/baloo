@@ -142,8 +142,7 @@ describe('abandons tools (Vague 3 + parité MCP)', () => {
       id: 'ABF-2026-001',
       target_status: 'valide',
     });
-    const parsed = parseToolResult(r) as { ok: boolean; reason: string };
-    expect(parsed.ok).toBe(false);
-    expect(parsed.reason).toBe('wrong_role');
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolResult(r) as string).toContain('Action réservée aux trésoriers / RG.');
   });
 });
