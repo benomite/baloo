@@ -13,6 +13,7 @@ import { formatAmount, parseAmount } from '@/lib/format';
 import { applyAbandonTransition, setAbandonCerfaEmis } from '@/lib/services/abandon-transition';
 import {
   AbandonAttestationError,
+  AbandonForbiddenError,
   declareAbandon,
   reviseAbandon,
   type AbandonActor,
@@ -63,6 +64,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
       userId: ctx.userId,
       email: row?.email ?? '',
       name: row?.nom_affichage ?? null,
+      role: ctx.role,
     };
   }
 
@@ -195,10 +197,10 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'transition_abandon',
-    'Change le statut d’un abandon de frais en appliquant les règles de workflow. Statuts possibles : valide, envoye_national, refuse. La validation (valide) signe électroniquement la feuille au nom du trésorier / RG et la régénère, comme dans l’app ; le demandeur est prévenu par email de chaque décision. Pour changer le statut, utilisez ce tool plutôt que `update_abandon`. Écrit dans Baloo (statut, signature, feuille) et envoie un email au demandeur (sauf s’il est l’auteur de la décision ; best-effort : un échec d’envoi est loggé) ; aucun appel Comptaweb. Renvoie le résultat de la transition en JSON ; erreur (isError) avec le motif si la transition est refusée (rôle, statut actuel).',
+    'Change le statut d’un abandon de frais en appliquant les règles de workflow. Statuts possibles : valide, envoye_national, refuse, a_traiter (rouvre un abandon refusé : le refus et son motif restent dans l’historique ; le demandeur peut aussi le corriger et le renvoyer lui-même via `update_abandon`). La validation (valide) signe électroniquement la feuille au nom du trésorier / RG et la régénère, comme dans l’app ; le demandeur est prévenu par email de chaque décision. Pour changer le statut, utilisez ce tool plutôt que `update_abandon`. Écrit dans Baloo (statut, signature, feuille) et envoie un email au demandeur (sauf s’il est l’auteur de la décision ; best-effort : un échec d’envoi est loggé) ; aucun appel Comptaweb. Renvoie le résultat de la transition en JSON ; erreur (isError) avec le motif si la transition est refusée (rôle, statut actuel).',
     {
       id: z.string().describe("ID de l'abandon (ex: ABF-2026-001)"),
-      target_status: z.enum(['valide', 'envoye_national', 'refuse'] as const).describe('Statut cible'),
+      target_status: z.enum(['valide', 'envoye_national', 'refuse', 'a_traiter'] as const).describe('Statut cible (a_traiter = rouvrir un abandon refusé)'),
       motif: z.string().optional().describe('Motif de refus (requis si target_status = "refuse")'),
     },
     async (params) => {
@@ -234,7 +236,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_abandon',
-    'Met à jour un abandon de frais. Champs métier (donateur, montant, date, nature, unité) : modifiables uniquement tant que la demande est `a_traiter`, par le demandeur ou un trésorier/RG — l’année fiscale suit la date ; les signatures précédentes deviennent périmées et le donateur re-signe (attestation requise), comme dans l’app. Notes et métadonnées (CERFA émis, envoi national, motif refus) : à tout moment. Pour changer le statut, utilisez `transition_abandon`. Pas d’ajout de pièce via MCP (upload UI uniquement). Écrit dans Baloo ; quand `cerfa_emis` passe à vrai, le demandeur est prévenu par email (sauf s’il est l’auteur de l’action ; best-effort) ; aucun appel Comptaweb. Renvoie l’abandon mis à jour en JSON (avec `montant`) ; erreur (isError) si l’id est inconnu, le statut n’est plus a_traiter ou l’attestation manque.',
+    'Met à jour un abandon de frais. Champs métier (donateur, montant, date, nature, unité) : modifiables uniquement tant que la demande est `a_traiter` ou `refuse`, par le demandeur ou un trésorier/RG — l’année fiscale suit la date ; les signatures précédentes (donateur, validation) deviennent périmées et le donateur re-signe (attestation requise), comme dans l’app. Sur un abandon refusé, la modification le renvoie à `a_traiter` (le refus reste dans l’historique) et les trésoriers sont prévenus par email qu’il revient. Notes et métadonnées (CERFA émis, envoi national, motif refus) : à tout moment. Pour changer le statut, utilisez `transition_abandon`. Pas d’ajout de pièce via MCP (upload UI uniquement). Écrit dans Baloo ; quand `cerfa_emis` passe à vrai, le demandeur est prévenu par email (sauf s’il est l’auteur de l’action ; best-effort) ; aucun appel Comptaweb. Renvoie l’abandon mis à jour en JSON (avec `montant`) ; erreur (isError) si l’id est inconnu, le statut n’est plus a_traiter ou l’attestation manque.',
     {
       id: z.string().describe("ID de l'abandon (ex: ABF-2026-001)"),
       // status RETIRÉ — utiliser transition_abandon
@@ -276,7 +278,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           !!existing.submitted_by_user_id && existing.submitted_by_user_id === ctx.userId;
         if (!canEditAbandon(existing.status, { isAdmin, isOwner })) {
           return toolError(
-            `Abandon ${id} non modifiable : statut « ${existing.status} » (seul « a_traiter » est éditable, par le demandeur ou un trésorier/RG).`,
+            `Abandon ${id} non modifiable : statut « ${existing.status} » (seuls « a_traiter » et « refuse » sont éditables, par le demandeur ou un trésorier/RG).`,
             'Pour changer le statut utilise transition_abandon ; les notes et métadonnées restent modifiables seules.',
           );
         }
@@ -289,6 +291,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
             'true pour modifier un champ métier (le donateur re-signe lui-même la feuille régénérée)',
           );
         }
+        try {
         updated = await reviseAbandon(await resolveActor(), id, {
           donateur:
             prenom !== undefined || nom !== undefined
@@ -304,6 +307,12 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           annee_fiscale: date_depense !== undefined ? date.slice(0, 4) : existing.annee_fiscale,
           notes: notes !== undefined ? notes : existing.notes,
         }, { attestation, clientMeta: ctx.clientMeta });
+        } catch (err) {
+          if (err instanceof AbandonForbiddenError) {
+            return forbiddenError('modifier cet abandon', 'au demandeur ou aux trésoriers / RG');
+          }
+          throw err;
+        }
         if (!updated) {
           return toolError(
             `Abandon ${id} a changé de statut entre-temps, rien modifié.`,

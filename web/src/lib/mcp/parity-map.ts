@@ -29,6 +29,7 @@ export const PARITY: Record<string, ParityEntry> = {
   validateAbandon: { mcp: 'transition_abandon' },
   refuseAbandon: { mcp: 'transition_abandon' },
   markAbandonSentToNational: { mcp: 'transition_abandon' },
+  reopenAbandon: { mcp: 'transition_abandon' },
   toggleCerfaEmis: { mcp: 'update_abandon' },
   setCerfaEmis: { mcp: 'update_abandon' },
   // relances
@@ -90,6 +91,7 @@ export const PARITY: Record<string, ParityEntry> = {
   createDepot: { exception: UPLOAD },
   rejectDepot: { mcp: 'reject_depot' },
   updateDepot: { mcp: 'update_depot' },
+  resubmitDepot: { mcp: 'reopen_depot' },
   attachDepotToEcriture: { mcp: 'inbox_link' },
   attachDepotToRemboursement: { mcp: 'attach_depot_to_remboursement' },
   attachDepotFromEcriture: { mcp: 'inbox_link' },

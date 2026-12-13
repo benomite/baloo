@@ -22,9 +22,11 @@ import {
   sendDepotCreatedEmail,
   sendDepotRattacheEmail,
   sendDepotRejeteEmail,
+  sendDepotResoumisEmail,
 } from '../email/depot';
 import {
   sendAbandonCreatedEmail,
+  sendAbandonResoumisEmail,
   sendAbandonSuiteEmail,
   type AbandonEvenement,
 } from '../email/abandon';
@@ -168,6 +170,33 @@ export async function notifierAbandonCree(
   });
 }
 
+/** Un abandon refusé revient corrigé : les trésoriers, sauf celui qui le renvoie. */
+export async function notifierAbandonResoumis(
+  acteur: { groupId: string; email: string },
+  abandon: {
+    id: string;
+    donateur: string;
+    nature: string;
+    amount_cents: number;
+    motif_refus: string | null;
+  },
+  appUrl?: string,
+): Promise<void> {
+  await bestEffort('abandons', 'Notif trésoriers (abandon resoumis) échouée', async () => {
+    const to = await destinatairesCreation(acteur.groupId, acteur.email);
+    if (to.length === 0) return;
+    await sendAbandonResoumisEmail({
+      to,
+      abandonId: abandon.id,
+      donateur: abandon.donateur,
+      natureDescription: abandon.nature,
+      amountCents: abandon.amount_cents,
+      motifPrecedent: abandon.motif_refus,
+      appUrl: appUrl ?? (await resolveAppUrl()),
+    });
+  });
+}
+
 // === Suites ===
 
 type DepotNotifie = {
@@ -191,6 +220,43 @@ export async function notifierDepotRejete(
       depotId: depot.id,
       titre: depot.titre,
       motif: depot.motif_rejet ?? '— non précisé.',
+      appUrl: appUrl ?? (await resolveAppUrl()),
+    });
+  });
+}
+
+/** Un dépôt rejeté est corrigé et resoumis : les trésoriers actifs, sauf l'auteur. */
+export async function notifierDepotResoumis(
+  acteurUserId: string,
+  depot: {
+    id: string;
+    group_id: string;
+    titre: string;
+    amount_cents: number | null;
+    submitted_by_user_id: string;
+  },
+  ancienMotif: string | null,
+  appUrl?: string,
+): Promise<void> {
+  await bestEffort('depots', 'Notif trésoriers (dépôt resoumis) échouée', async () => {
+    const acteur = await getDb()
+      .prepare('SELECT email, nom_affichage FROM users WHERE id = ?')
+      .get<{ email: string; nom_affichage: string | null }>(acteurUserId);
+    const to = await destinatairesCreation(depot.group_id, acteur?.email);
+    if (to.length === 0) return;
+    const deposeur =
+      depot.submitted_by_user_id === acteurUserId
+        ? acteur
+        : await getDb()
+            .prepare('SELECT email, nom_affichage FROM users WHERE id = ?')
+            .get<{ email: string; nom_affichage: string | null }>(depot.submitted_by_user_id);
+    await sendDepotResoumisEmail({
+      to,
+      depotId: depot.id,
+      titre: depot.titre,
+      deposeur: deposeur?.nom_affichage || deposeur?.email || 'un membre du groupe',
+      amountCents: depot.amount_cents,
+      ancienMotif,
       appUrl: appUrl ?? (await resolveAppUrl()),
     });
   });

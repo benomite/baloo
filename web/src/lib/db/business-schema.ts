@@ -574,6 +574,17 @@ export async function ensureBusinessSchema(): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_abandons_group ON abandons_frais(group_id);
     CREATE INDEX IF NOT EXISTS idx_abandons_annee ON abandons_frais(annee_fiscale);
+    -- Historique d'un abandon (#145) : refus (avec son motif), réouverture,
+    -- resoumission. Jamais effacé : un abandon resoumis garde son refus.
+    CREATE TABLE IF NOT EXISTS abandons_historique (
+      id TEXT PRIMARY KEY,
+      abandon_id TEXT NOT NULL REFERENCES abandons_frais(id),
+      evenement TEXT NOT NULL,
+      motif TEXT,
+      acteur_user_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_abandons_historique_abandon ON abandons_historique(abandon_id);
     -- idx_abandons_status est créé dans auth/schema.ts APRÈS l ALTER
     -- TABLE qui ajoute la colonne status aux BDDs existantes : sinon
     -- ce CREATE INDEX plante sur les BDDs pré-migration (CREATE TABLE

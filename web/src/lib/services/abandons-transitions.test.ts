@@ -32,9 +32,12 @@ describe('isAllowedAbandonTransition', () => {
     }
   });
 
-  // refuse est terminal
-  it('refuse est terminal', () => {
-    const transitions: AbandonStatus[] = ['a_traiter', 'valide', 'envoye_national'];
+  // refuse ne peut que rouvrir (#145)
+  it('refuse → a_traiter est autorisé (réouverture)', () => {
+    expect(isAllowedAbandonTransition('refuse', 'a_traiter')).toBe(true);
+  });
+  it('refuse ne mène ni à valide ni à envoye_national', () => {
+    const transitions: AbandonStatus[] = ['valide', 'envoye_national'];
     for (const target of transitions) {
       expect(isAllowedAbandonTransition('refuse', target)).toBe(false);
     }
@@ -59,8 +62,14 @@ describe('canEditAbandon', () => {
   it('un tiers ne modifie pas', () => {
     expect(canEditAbandon('a_traiter', { isAdmin: false, isOwner: false })).toBe(false);
   });
-  it('plus rien de modifiable une fois sortie de à traiter, même admin', () => {
-    const figes: AbandonStatus[] = ['valide', 'envoye_national', 'refuse'];
+  it('le demandeur modifie sa demande refusée (#145)', () => {
+    expect(canEditAbandon('refuse', { isAdmin: false, isOwner: true })).toBe(true);
+  });
+  it('un tiers ne modifie pas une demande refusée', () => {
+    expect(canEditAbandon('refuse', { isAdmin: false, isOwner: false })).toBe(false);
+  });
+  it('plus rien de modifiable une fois validée, même admin', () => {
+    const figes: AbandonStatus[] = ['valide', 'envoye_national'];
     for (const s of figes) {
       expect(canEditAbandon(s, { isAdmin: true, isOwner: true })).toBe(false);
     }

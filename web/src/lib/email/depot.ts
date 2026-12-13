@@ -108,3 +108,41 @@ export async function sendDepotRattacheEmail(
     ]),
   });
 }
+
+// Un dépôt rejeté a été corrigé et resoumis : aux trésoriers du groupe.
+export async function sendDepotResoumisEmail(params: {
+  to: string[];
+  depotId: string;
+  titre: string;
+  deposeur: string;
+  amountCents?: number | null;
+  ancienMotif: string | null;
+  appUrl: string;
+}): Promise<void> {
+  if (params.to.length === 0) return;
+  const url = `${params.appUrl.replace(/\/$/, '')}/depots/${params.depotId}`;
+  const lines = [
+    `Bonjour,`,
+    ``,
+    `Un dépôt rejeté a été corrigé et revient à traiter :`,
+    ``,
+    `  • Titre : ${params.titre}`,
+    `  • Déposé par : ${params.deposeur}`,
+  ];
+  if (params.amountCents != null) lines.push(`  • Montant : ${formatAmount(params.amountCents)}`);
+  lines.push(
+    `  • Référence : ${params.depotId}`,
+    `  • Motif du rejet précédent : ${params.ancienMotif || 'non précisé'}`,
+    ``,
+    `Pour le revoir :`,
+    `  ${url}`,
+    ``,
+    `À bientôt sur Baloo.`,
+  );
+  const text = lines.join('\n');
+  await Promise.all(
+    params.to.map((to) =>
+      sendMail({ to, subject: `Dépôt corrigé après rejet — ${params.titre}`, text }),
+    ),
+  );
+}
