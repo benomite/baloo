@@ -1,8 +1,16 @@
 // PAS de 'use server' — service pur partagé entre server actions et tools MCP.
 // Cf. AGENTS.md §'use server' ≠ helpers serveur.
 
-import { getAbandon, isAllowedAbandonTransition, updateAbandon, type AbandonStatus } from './abandons';
+import {
+  getAbandon,
+  isAllowedAbandonTransition,
+  updateAbandon,
+  type Abandon,
+  type AbandonStatus,
+} from './abandons';
 import { signAndRefreshAbandonPdf, type ClientMeta } from './abandon-signing';
+import { notifierAbandonSuite } from './demande-notifications';
+import { currentTimestamp } from '../ids';
 import { logError } from '../log';
 
 const ADMIN_ROLES = ['tresorier', 'RG'];
@@ -29,6 +37,7 @@ export interface AbandonTransitionOpts {
   motif?: string;
   sentToNationalAt?: string | null;
   clientMeta?: ClientMeta;
+  appUrl?: string;
 }
 
 /**
@@ -36,6 +45,8 @@ export interface AbandonTransitionOpts {
  * La validation (`valide`) est signée par le validateur (trésorier ou RG) et
  * régénère la feuille, comme une validation de remboursement (ticket #77).
  * La signature est best-effort : une erreur est loguée sans bloquer.
+ * Le demandeur est prévenu par email de chaque décision (#73), sauf s'il en
+ * est l'auteur.
  *
  * NE fait PAS de redirect() ni revalidatePath().
  */
@@ -85,7 +96,7 @@ export async function applyAbandonTransition(
   }
 
   // 5. Mise à jour BDD
-  await updateAbandon({ groupId: ctx.groupId }, id, patch);
+  const updated = await updateAbandon({ groupId: ctx.groupId }, id, patch);
 
   // 6. Signature du validateur (best-effort)
   if (targetStatus === 'valide') {
@@ -104,5 +115,43 @@ export async function applyAbandonTransition(
     }
   }
 
+  // 7. Le demandeur est prévenu (best-effort)
+  if (targetStatus !== 'a_traiter') {
+    await notifierAbandonSuite(ctx.userId, updated ?? current, targetStatus, opts.appUrl);
+  }
+
   return { ok: true };
+}
+
+export type CerfaEmisResult =
+  | { ok: true; abandon: Abandon }
+  | { ok: false; reason: 'wrong_role' | 'not_found'; message: string };
+
+/**
+ * Marque (ou démarque) le reçu fiscal CERFA comme émis par le national. Le
+ * demandeur est prévenu quand il passe à émis — la même chose depuis l'app
+ * et depuis le MCP (#73).
+ */
+export async function setAbandonCerfaEmis(
+  ctx: Pick<AbandonTransitionCtx, 'groupId' | 'role' | 'userId'>,
+  id: string,
+  value: boolean,
+  opts: { at?: string | null; appUrl?: string } = {},
+): Promise<CerfaEmisResult> {
+  if (!ADMIN_ROLES.includes(ctx.role)) {
+    return { ok: false, reason: 'wrong_role', message: 'Action réservée aux trésoriers / RG.' };
+  }
+  const current = await getAbandon({ groupId: ctx.groupId }, id);
+  if (!current) return { ok: false, reason: 'not_found', message: 'Abandon introuvable.' };
+
+  const updated = await updateAbandon({ groupId: ctx.groupId }, id, {
+    cerfa_emis: value,
+    cerfa_emis_at: value ? (opts.at ?? currentTimestamp()) : null,
+  });
+  if (!updated) return { ok: false, reason: 'not_found', message: 'Abandon introuvable.' };
+
+  if (value && !current.cerfa_emis) {
+    await notifierAbandonSuite(ctx.userId, updated, 'cerfa_emis', opts.appUrl);
+  }
+  return { ok: true, abandon: updated };
 }

@@ -12,14 +12,14 @@ const bodySchema = z
 export async function POST(request: Request) {
   const ctxR = await requireApiContext(request);
   if ('error' in ctxR) return ctxR.error;
-  const { groupId } = ctxR.ctx;
+  const { groupId, userId } = ctxR.ctx;
 
   const parsed = await parseJsonBody(request, bodySchema);
   if ('error' in parsed) return parsed.error;
 
   try {
     const depot = await attachDepotToEcriture(
-      { groupId },
+      { groupId, userId },
       parsed.data.depot_id,
       parsed.data.ecriture_id,
     );

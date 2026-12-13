@@ -19,8 +19,6 @@ import { JustificatifValidationError } from '../services/justificatifs';
 import { resolveTeleversementsFromForm, type Televersement } from '../services/justif-televersements';
 import { setRembsEcritureLink } from '@/lib/services/remboursement-ecriture-link';
 import { rejectSuggestion } from '@/lib/services/inbox-rejets';
-import { listTresorierEmails, deriveAppUrl } from '@/lib/actions/remboursements/_helpers';
-import { sendDepotCreatedEmail } from '@/lib/email/depot';
 import { logError } from '@/lib/log';
 
 const SUBMIT_ROLES = ['tresorier', 'RG', 'chef', 'membre', 'equipier', 'parent'] as const;
@@ -89,26 +87,7 @@ export async function createDepot(formData: FormData): Promise<void> {
     redirect('/depot?error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
   }
 
-  // Notifie les TRÉSORIERS DU GROUPE concerné (multi-tenant : la liste est
-  // scopée par group_id ; les RG ne reçoivent plus ces notifs). On exclut le
-  // déposeur lui-même. Fire-and-forget : un échec mail ne doit pas casser le dépôt.
-  try {
-    const destinataires = (await listTresorierEmails(ctx.groupId)).filter((e) => e !== ctx.email);
-    if (destinataires.length > 0) {
-      await sendDepotCreatedEmail({
-        to: destinataires,
-        depotId,
-        titre,
-        deposeur: ctx.name ?? ctx.email,
-        amountCents: amount_cents,
-        dateEstimee: (formData.get('date_estimee') as string | null) || null,
-        appUrl: await deriveAppUrl(),
-      });
-    }
-  } catch (err) {
-    logError('depots', 'Notif admins (nouveau dépôt) échouée', err);
-  }
-
+  // Les trésoriers sont prévenus par le service (demande-notifications).
   revalidatePath('/depot');
   revalidatePath('/depots');
   redirect('/depot?success=' + encodeURIComponent(depotId));
@@ -125,7 +104,7 @@ export async function rejectDepot(formData: FormData): Promise<void> {
     redirect('/depots?error=' + encodeURIComponent('Motif obligatoire.'));
   }
   try {
-    await rejectDepotService({ groupId: ctx.groupId }, id, motif);
+    await rejectDepotService({ groupId: ctx.groupId, userId: ctx.userId }, id, motif);
   } catch (err) {
     redirect('/depots?error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
   }
@@ -228,7 +207,7 @@ export async function attachDepotToEcriture(formData: FormData): Promise<void> {
     redirect('/depots?error=' + encodeURIComponent('Dépôt et écriture requis.'));
   }
   try {
-    await attachDepotToEcritureService({ groupId: ctx.groupId }, depotId, ecritureId);
+    await attachDepotToEcritureService({ groupId: ctx.groupId, userId: ctx.userId }, depotId, ecritureId);
   } catch (err) {
     redirect('/depots?error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
   }
@@ -249,7 +228,7 @@ export async function attachDepotToRemboursement(formData: FormData): Promise<vo
     redirect('/depots?error=' + encodeURIComponent('Dépôt et remboursement requis.'));
   }
   try {
-    await attachDepotToRemboursementService({ groupId: ctx.groupId }, depotId, remboursementId);
+    await attachDepotToRemboursementService({ groupId: ctx.groupId, userId: ctx.userId }, depotId, remboursementId);
   } catch (err) {
     redirect('/depots?error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
   }
@@ -273,7 +252,7 @@ export async function attachDepotFromEcriture(formData: FormData): Promise<void>
     redirect('/ecritures?error=' + encodeURIComponent('Dépôt et écriture requis.'));
   }
   try {
-    await attachDepotToEcritureService({ groupId: ctx.groupId }, depotId, ecritureId);
+    await attachDepotToEcritureService({ groupId: ctx.groupId, userId: ctx.userId }, depotId, ecritureId);
   } catch (err) {
     logError('depots/attachDepotFromEcriture', 'rattachement refusé', err, { depotId, ecritureId });
     redirect(`/ecritures/${ecritureId}?error=` + encodeURIComponent(err instanceof Error ? err.message : String(err)));
@@ -316,7 +295,7 @@ export async function linkDepotToEcriture(
   const ctx = await getCurrentContext();
   if (!isAdminRole(ctx.role)) return { ok: false, error: 'Action réservée aux trésoriers / RG.' };
   try {
-    await attachDepotToEcritureService({ groupId: ctx.groupId }, depotId, ecritureId);
+    await attachDepotToEcritureService({ groupId: ctx.groupId, userId: ctx.userId }, depotId, ecritureId);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

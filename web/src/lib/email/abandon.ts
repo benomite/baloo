@@ -86,3 +86,63 @@ export async function sendAbandonCreatedEmail(params: AbandonCreatedParams): Pro
     }),
   ));
 }
+
+// Suites d'un abandon, au demandeur.
+export type AbandonEvenement = 'valide' | 'refuse' | 'envoye_national' | 'cerfa_emis';
+
+const ABANDON_EVENEMENT: Record<AbandonEvenement, { sujet: string; phrase: string; suite: string }> = {
+  valide: {
+    sujet: 'validé',
+    phrase: 'a été validé par la trésorerie',
+    suite: 'La feuille signée part maintenant au national, qui émet le reçu fiscal (CERFA).',
+  },
+  refuse: {
+    sujet: 'refusé',
+    phrase: "n'a pas été retenu par la trésorerie",
+    suite: '',
+  },
+  envoye_national: {
+    sujet: 'envoyé au national',
+    phrase: 'a été envoyé au national (donateurs@sgdf.fr)',
+    suite: 'Le reçu fiscal (CERFA) arrive en général dans les semaines qui suivent.',
+  },
+  cerfa_emis: {
+    sujet: 'reçu fiscal émis',
+    phrase: 'a donné lieu à l’émission de ton reçu fiscal (CERFA) par le national',
+    suite: 'Garde ce reçu pour ta déclaration de revenus.',
+  },
+};
+
+interface AbandonSuiteParams {
+  to: string;
+  invitedName: string | null;
+  abandonId: string;
+  natureDescription: string;
+  amountCents: number;
+  evenement: AbandonEvenement;
+  motif?: string | null;
+  appUrl: string;
+}
+
+export async function sendAbandonSuiteEmail(params: AbandonSuiteParams): Promise<void> {
+  const ev = ABANDON_EVENEMENT[params.evenement];
+  const url = `${params.appUrl.replace(/\/$/, '')}/abandons/${params.abandonId}`;
+  const lines = [
+    params.invitedName ? `Bonjour ${params.invitedName},` : 'Bonjour,',
+    ``,
+    `Ton abandon de frais (${params.abandonId}) ${ev.phrase} :`,
+    ``,
+    `  • Nature : ${params.natureDescription}`,
+    `  • Montant : ${formatAmount(params.amountCents)}`,
+    ``,
+  ];
+  if (params.evenement === 'refuse') lines.push(`Motif : ${params.motif ?? '— non précisé.'}`);
+  else lines.push(ev.suite);
+  lines.push(``, `Pour voir le détail :`, `  ${url}`, ``, `À bientôt sur Baloo.`);
+
+  await sendMail({
+    to: params.to,
+    subject: `Abandon de frais ${ev.sujet} — ${params.abandonId}`,
+    text: lines.join('\n'),
+  });
+}

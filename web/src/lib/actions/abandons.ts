@@ -8,11 +8,13 @@ import { resolveScopedUnite } from '../scope';
 import {
   canEditAbandon,
   getAbandon,
-  updateAbandon as updateAbandonService,
   type AbandonStatus,
   type EditAbandonInput,
 } from '../services/abandons';
-import { applyAbandonTransition } from '../services/abandon-transition';
+import {
+  applyAbandonTransition,
+  setAbandonCerfaEmis as setAbandonCerfaEmisService,
+} from '../services/abandon-transition';
 import {
   AbandonAttestationError,
   declareAbandon,
@@ -27,7 +29,7 @@ import {
   type TeleversementOwner,
 } from '../services/justif-televersements';
 import { parseAmount } from '../format';
-import { notifierAbandonCree } from '../services/abandon-notification';
+import { notifierAbandonCree } from '../services/demande-notifications';
 import { currentTimestamp } from '../ids';
 import { requireCanSubmit } from '@/lib/auth/access';
 
@@ -244,6 +246,7 @@ async function transitionAbandon(
       motif: opts.motif,
       sentToNationalAt: opts.sentToNationalAt,
       clientMeta: await captureClientMeta(),
+      appUrl: await deriveAppUrl(),
     },
   );
 
@@ -293,14 +296,7 @@ export async function toggleCerfaEmis(formData: FormData): Promise<void> {
   if (!id) {
     redirect('/abandons?error=' + encodeURIComponent('ID requis.'));
   }
-  await updateAbandonService(
-    { groupId: ctx.groupId },
-    id,
-    {
-      cerfa_emis: cerfa,
-      cerfa_emis_at: cerfa ? currentTimestamp() : null,
-    },
-  );
+  await setAbandonCerfaEmisService(ctx, id, cerfa, { appUrl: await deriveAppUrl() });
   revalidatePath('/abandons');
   revalidatePath(`/abandons/${id}`);
 }
@@ -312,14 +308,7 @@ export async function setCerfaEmis(id: string, value: boolean): Promise<void> {
       `/abandons/${id}?error=` + encodeURIComponent('Action réservée aux trésoriers / RG.'),
     );
   }
-  await updateAbandonService(
-    { groupId: ctx.groupId },
-    id,
-    {
-      cerfa_emis: value,
-      cerfa_emis_at: value ? currentTimestamp() : null,
-    },
-  );
+  await setAbandonCerfaEmisService(ctx, id, value, { appUrl: await deriveAppUrl() });
   revalidatePath('/abandons');
   revalidatePath(`/abandons/${id}`);
   redirect(`/abandons/${id}?updated=1`);

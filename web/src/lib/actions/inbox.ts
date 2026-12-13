@@ -47,7 +47,7 @@ export async function lierEcritureJustif(formData: FormData): Promise<void> {
     redirect(buildInboxRedirect(formData, { error: 'Écriture et justif requis.' }));
   }
   try {
-    await attachDepotToEcritureService({ groupId: ctx.groupId }, depotId, ecritureId);
+    await attachDepotToEcritureService({ groupId: ctx.groupId, userId: ctx.userId }, depotId, ecritureId);
   } catch (err) {
     redirect(
       buildInboxRedirect(formData, {
@@ -101,7 +101,7 @@ export async function rejeterDepotInbox(formData: FormData): Promise<void> {
   }
   try {
     await rejectDepotService(
-      { groupId: ctx.groupId },
+      { groupId: ctx.groupId, userId: ctx.userId },
       depotId!,
       'Pas pour Baloo (rejeté depuis l’inbox)',
     );

@@ -48,7 +48,8 @@ describe('depots tools (#87)', () => {
   it('reject_depot stocke le motif (trimé) via le service', async () => {
     const r = await run(admin, 'reject_depot', { depot_id: 'D1', motif: '  illisible ' });
     expect(r.ok).toBe(true);
-    expect(svc.rejectDepot).toHaveBeenCalledWith({ groupId: 'g-test' }, 'D1', 'illisible');
+    // userId = auteur : le déposeur n'est pas prévenu de sa propre action (#73).
+    expect(svc.rejectDepot).toHaveBeenCalledWith({ groupId: 'g-test', userId: 'u-test' }, 'D1', 'illisible');
   });
 
   it('reject_depot refuse un motif vide sans appeler le service', async () => {
@@ -137,7 +138,11 @@ describe('depots tools (#87)', () => {
 
   it('attach_depot_to_remboursement : succès, refus de rôle et refus du service', async () => {
     expect((await run(admin, 'attach_depot_to_remboursement', { depot_id: 'D1', remboursement_id: 'R1' })).ok).toBe(true);
-    expect(svc.attachDepotToRemboursement).toHaveBeenCalledWith({ groupId: 'g-test' }, 'D1', 'R1');
+    expect(svc.attachDepotToRemboursement).toHaveBeenCalledWith(
+      { groupId: 'g-test', userId: 'u-test' },
+      'D1',
+      'R1',
+    );
 
     svc.attachDepotToRemboursement.mockRejectedValueOnce(new Error('Demande R1 clôturée (termine), impossible de rattacher.'));
     const r = await run(admin, 'attach_depot_to_remboursement', { depot_id: 'D1', remboursement_id: 'R1' });

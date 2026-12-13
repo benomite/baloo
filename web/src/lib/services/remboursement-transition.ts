@@ -6,6 +6,7 @@ import { getRemboursement, updateRemboursement } from './remboursements';
 import { getRembsTransitionGuard } from './remboursements-transitions';
 import { signAndRefreshRemboursementPdf } from './remboursement-signing';
 import { sendRemboursementStatusChangedEmail } from '../email/remboursement';
+import { notifierRgAContresigner } from './demande-notifications';
 import { resolveAppUrl } from '../app-url';
 import { logError } from '../log';
 import type { RemboursementStatus } from '../types';
@@ -54,7 +55,8 @@ const NOTIFY_STATUSES = new Set([
  * métier : validation de transition, garde `termine` sans écriture, mise à jour
  * BDD (statut + date_paiement si virement + motif_refus si refus), signature
  * électronique (valide_tresorier / valide_rg), notification email au soumetteur
- * (si différent de l'acteur).
+ * (si différent de l'acteur), et aux RG quand la demande attend leur
+ * contresignature (valide_tresorier).
  *
  * Les effets de bord (signature, email) sont best-effort : toute erreur est
  * loguée mais NE bloque PAS la transition.
@@ -166,6 +168,20 @@ export async function applyRemboursementTransition(
     } catch (err) {
       logError('remboursements', 'Notif demandeur échouée', err);
     }
+  }
+
+  // 8. Validée par le trésorier : elle attend la contresignature du RG (#73).
+  if (targetStatus === 'valide_tresorier') {
+    await notifierRgAContresigner(
+      ctx,
+      {
+        id: rbt.id,
+        demandeur: rbt.demandeur,
+        nature: rbt.nature,
+        amount_cents: rbt.total_cents ?? rbt.amount_cents,
+      },
+      opts.appUrl,
+    );
   }
 
   return { ok: true };

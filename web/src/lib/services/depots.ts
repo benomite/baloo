@@ -3,6 +3,11 @@ import { currentTimestamp, nextId } from '../ids';
 import { attachJustificatif } from './justificatifs';
 import { STATUT_FUSIONNE } from './ecritures-status';
 import { attachTeleversement, depotFilesSql, type Televersement } from './justif-televersements';
+import {
+  notifierDepotCree,
+  notifierDepotRattache,
+  notifierDepotRejete,
+} from './demande-notifications';
 
 // Service de dépôt de justificatif libre (chantier 1, ADR à venir).
 //
@@ -172,7 +177,10 @@ export async function createDepot(
     );
   }
 
-  return (await db.prepare('SELECT * FROM depots_justificatifs WHERE id = ?').get<Depot>(id))!;
+  const created = (await db.prepare('SELECT * FROM depots_justificatifs WHERE id = ?').get<Depot>(id))!;
+  // Trésoriers prévenus (cf. demande-notifications), app comme API.
+  await notifierDepotCree(created);
+  return created;
 }
 
 export interface ListDepotsOptions {
@@ -295,8 +303,15 @@ export async function getDepot(
   return row ?? null;
 }
 
+// `userId` = auteur de l'action : le déposeur est prévenu (#73), sauf s'il
+// est lui-même l'auteur. Sans auteur (rapprochement automatique), il l'est.
+export interface DepotActeur {
+  groupId: string;
+  userId?: string | null;
+}
+
 export async function rejectDepot(
-  { groupId }: { groupId: string },
+  { groupId, userId }: DepotActeur,
   id: string,
   motif: string,
 ): Promise<Depot> {
@@ -315,7 +330,9 @@ export async function rejectDepot(
      SET statut = 'rejete', motif_rejet = ?, updated_at = ?
      WHERE id = ? AND group_id = ?`,
   ).run(motif.trim(), currentTimestamp(), id, groupId);
-  return (await db.prepare('SELECT * FROM depots_justificatifs WHERE id = ?').get<Depot>(id))!;
+  const rejected = (await db.prepare('SELECT * FROM depots_justificatifs WHERE id = ?').get<Depot>(id))!;
+  await notifierDepotRejete(userId, rejected);
+  return rejected;
 }
 
 // Champs métier éditables d'un dépôt (ceux saisis par le déposeur). L'édition
@@ -389,7 +406,7 @@ export async function updateDepot(
 }
 
 export async function attachDepotToEcriture(
-  { groupId }: { groupId: string },
+  { groupId, userId }: DepotActeur,
   depotId: string,
   ecritureId: string,
 ): Promise<Depot> {
@@ -471,7 +488,9 @@ export async function attachDepotToEcriture(
         AND libelle_origine IS NOT NULL AND description = libelle_origine`,
   ).run(depot.titre, currentTimestamp(), ecritureId, groupId);
 
-  return (await db.prepare('SELECT * FROM depots_justificatifs WHERE id = ?').get<Depot>(depotId))!;
+  const attached = (await db.prepare('SELECT * FROM depots_justificatifs WHERE id = ?').get<Depot>(depotId))!;
+  await notifierDepotRattache(userId, attached, { type: 'ecriture', id: ecritureId });
+  return attached;
 }
 
 /**
@@ -795,7 +814,7 @@ export async function listAllAttachableRemboursements(
 }
 
 export async function attachDepotToRemboursement(
-  { groupId }: { groupId: string },
+  { groupId, userId }: DepotActeur,
   depotId: string,
   remboursementId: string,
 ): Promise<Depot> {
@@ -830,5 +849,7 @@ export async function attachDepotToRemboursement(
      WHERE id = ? AND group_id = ?`,
   ).run(remboursementId, currentTimestamp(), depotId, groupId);
 
-  return (await db.prepare('SELECT * FROM depots_justificatifs WHERE id = ?').get<Depot>(depotId))!;
+  const attached = (await db.prepare('SELECT * FROM depots_justificatifs WHERE id = ?').get<Depot>(depotId))!;
+  await notifierDepotRattache(userId, attached, { type: 'remboursement', id: remboursementId });
+  return attached;
 }
