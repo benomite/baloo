@@ -40,6 +40,7 @@ export const TABLES_EXCLUES: string[] = [
   'api_tokens',
   'oauth_clients',
   'oauth_access_tokens',
+  'oauth_refresh_tokens',
   'oauth_authorization_codes',
   'sessions',
   'login_codes',

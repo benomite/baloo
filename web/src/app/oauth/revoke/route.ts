@@ -1,5 +1,6 @@
 import { ensureBusinessSchema } from '@/lib/db/business-schema';
 import { revokeAccessToken } from '@/lib/services/oauth-access-tokens';
+import { revokeByRefreshToken } from '@/lib/services/oauth-refresh-tokens';
 
 export async function POST(request: Request) {
   await ensureBusinessSchema();
@@ -17,6 +18,8 @@ export async function POST(request: Request) {
     return new Response(null, { status: 200 });
   }
 
+  // Access ou refresh token : dans les deux cas, toute la connexion tombe.
   await revokeAccessToken(token);
+  await revokeByRefreshToken(token);
   return new Response(null, { status: 200 });
 }
