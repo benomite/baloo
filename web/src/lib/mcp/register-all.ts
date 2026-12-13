@@ -28,8 +28,12 @@ import { registerSuggestionsLienTools } from './tools/suggestions-lien';
 import { registerCampsTools } from './tools/camps';
 import { registerRepartitionsTools } from './tools/repartitions';
 import { registerAnneeTools } from './tools/annee';
+import { registerEcrituresCycleVieTools } from './tools/ecritures-cycle-vie';
 import { registerRelanceTools } from './tools/relances';
 
+// #86 : +4 tools cycle de vie des écritures (supprimer_brouillon,
+// restaurer_ecriture_en_brouillon, purger_ecritures_supprimees_cw, resync_ecriture).
+//
 // #61 : +3 tools caisse ↔ Comptaweb (list_mouvements_caisse_baloo_only,
 // push_mouvement_caisse_comptaweb, rapprocher_mouvement_caisse_comptaweb). La caisse suit le modèle des
 // écritures banque : brouillon → envoi CW → reconnu par sync_run.
@@ -76,6 +80,8 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
   // Phase 1 — tools historiques (3)
   registerOverviewTools(server, ctx);
   registerEcrituresTools(server, ctx);
+  // #86 : cycle de vie d'une écriture (supprimer brouillon, restaurer, purger, resync).
+  registerEcrituresCycleVieTools(server, ctx);
   registerRechercheTools(server, ctx);
 
   // Vague 1 — Référentiels + Annuaire + Groupe (9 tools)
