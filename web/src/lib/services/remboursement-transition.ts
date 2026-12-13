@@ -6,6 +6,7 @@ import { getRemboursement, updateRemboursement } from './remboursements';
 import { getRembsTransitionGuard } from './remboursements-transitions';
 import { signAndRefreshRemboursementPdf } from './remboursement-signing';
 import { sendRemboursementStatusChangedEmail } from '../email/remboursement';
+import { resolveAppUrl } from '../app-url';
 import { logError } from '../log';
 import type { RemboursementStatus } from '../types';
 
@@ -145,7 +146,7 @@ export async function applyRemboursementTransition(
             amountCents: rbt.total_cents ?? rbt.amount_cents,
             newStatus: targetStatus as 'valide_tresorier' | 'valide_rg' | 'virement_effectue' | 'termine' | 'refuse',
             motif: opts.motif ?? rbt.motif_refus,
-            appUrl: opts.appUrl ?? 'https://localhost',
+            appUrl: opts.appUrl ?? (await resolveAppUrl()),
           });
         }
       }

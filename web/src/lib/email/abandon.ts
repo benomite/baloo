@@ -59,7 +59,7 @@ export function buildNationalMailto(params: NationalMailtoParams): string {
 
 export async function sendAbandonCreatedEmail(params: AbandonCreatedParams): Promise<void> {
   if (params.to.length === 0) return;
-  const url = `${params.appUrl.replace(/\/$/, '')}/abandons`;
+  const url = `${params.appUrl.replace(/\/$/, '')}/abandons/${params.abandonId}`;
 
   const text = [
     `Bonjour,`,

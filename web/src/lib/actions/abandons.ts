@@ -2,7 +2,7 @@
 
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { headers } from 'next/headers';
+import { resolveAppUrl } from '../app-url';
 import { getCurrentContext } from '../context';
 import { resolveScopedUnite } from '../scope';
 import { getDb } from '../db';
@@ -30,14 +30,7 @@ import { requireCanSubmit } from '@/lib/auth/access';
 
 const ADMIN_ROLES = ['tresorier', 'RG'];
 
-async function deriveAppUrl(): Promise<string> {
-  const explicit = process.env.AUTH_URL || process.env.NEXTAUTH_URL;
-  if (explicit) return explicit;
-  const h = await headers();
-  const host = h.get('x-forwarded-host') || h.get('host');
-  const proto = h.get('x-forwarded-proto') || 'https';
-  return host ? `${proto}://${host}` : 'https://localhost';
-}
+const deriveAppUrl = resolveAppUrl;
 
 async function listAdminEmails(groupId: string): Promise<string[]> {
   const rows = await getDb()

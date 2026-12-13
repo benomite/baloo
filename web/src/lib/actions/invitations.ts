@@ -1,6 +1,6 @@
 'use server';
 
-import { headers } from 'next/headers';
+import { resolveAppUrl } from '../app-url';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { getCurrentContext } from '../context';
@@ -37,14 +37,7 @@ async function requireAdmin() {
   return ctx;
 }
 
-async function deriveAppUrl(): Promise<string> {
-  const explicit = process.env.AUTH_URL || process.env.NEXTAUTH_URL;
-  if (explicit) return explicit;
-  const h = await headers();
-  const host = h.get('x-forwarded-host') || h.get('host');
-  const proto = h.get('x-forwarded-proto') || 'https';
-  return host ? `${proto}://${host}` : 'https://localhost';
-}
+const deriveAppUrl = resolveAppUrl;
 
 export async function createInvitation(
   _prevState: CreateInvitationState,
