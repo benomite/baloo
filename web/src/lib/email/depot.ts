@@ -53,3 +53,58 @@ export async function sendDepotCreatedEmail(params: DepotCreatedParams): Promise
     ),
   );
 }
+
+// Suites d'un dépôt, au déposeur : rejeté (avec le motif) ou rattaché à
+// une écriture / une demande de remboursement.
+interface DepotSuiteParams {
+  to: string;
+  invitedName: string | null;
+  depotId: string;
+  titre: string;
+  appUrl: string;
+}
+
+function depotSuiteText(params: DepotSuiteParams, corps: string[]): string {
+  const url = `${params.appUrl.replace(/\/$/, '')}/depots/${params.depotId}`;
+  return [
+    params.invitedName ? `Bonjour ${params.invitedName},` : 'Bonjour,',
+    ``,
+    ...corps,
+    ``,
+    `Pour voir ton dépôt :`,
+    `  ${url}`,
+    ``,
+    `À bientôt sur Baloo.`,
+  ].join('\n');
+}
+
+export async function sendDepotRejeteEmail(
+  params: DepotSuiteParams & { motif: string },
+): Promise<void> {
+  await sendMail({
+    to: params.to,
+    subject: `Justificatif refusé — ${params.titre}`,
+    text: depotSuiteText(params, [
+      `Ton justificatif « ${params.titre} » (${params.depotId}) n'a pas été retenu par la trésorerie.`,
+      ``,
+      `Motif : ${params.motif}`,
+    ]),
+  });
+}
+
+export async function sendDepotRattacheEmail(
+  params: DepotSuiteParams & { cible: { type: 'ecriture' | 'remboursement'; id: string } },
+): Promise<void> {
+  const ou =
+    params.cible.type === 'remboursement'
+      ? `à la demande de remboursement ${params.cible.id}`
+      : `à l'écriture comptable ${params.cible.id}`;
+  await sendMail({
+    to: params.to,
+    subject: `Justificatif rapproché — ${params.titre}`,
+    text: depotSuiteText(params, [
+      `Ton justificatif « ${params.titre} » (${params.depotId}) a été rapproché ${ou}.`,
+      `Il n'y a plus rien à faire de ton côté.`,
+    ]),
+  });
+}

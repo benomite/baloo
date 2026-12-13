@@ -146,7 +146,8 @@ describe('#78 — create_remboursement (MCP) = formulaire de l’app', () => {
       target_status: 'valide_tresorier',
     });
     expect(parseToolResult(r)).toEqual({ ok: true });
-    expect(sent.map((m) => m.to)).toEqual(['marie@x.fr']);
+    // + le RG, appelé à contresigner (#73).
+    expect(sent.map((m) => m.to).sort()).toEqual(['marie@x.fr', 'rg@x.fr']);
   });
 
   it('sans compte au groupe pour cet email, la demande revient à qui la saisit', async () => {
@@ -267,7 +268,8 @@ describe('#78 — create_abandon (MCP) = formulaire de l’app', () => {
       .all<{ entity_type: string }>(created.id);
     expect(pieces.map((p) => p.entity_type)).toEqual(['abandon', 'abandon_feuille']);
 
-    expect(sent.map((m) => m.to).sort()).toEqual(['rg@x.fr', 'treso2@x.fr']);
+    // Même règle que toute création (#73) : les trésoriers, sauf qui saisit.
+    expect(sent.map((m) => m.to).sort()).toEqual(['treso2@x.fr']);
   });
 
   it('la feuille est signée par le donateur avec IP et user agent (ADR-023)', async () => {

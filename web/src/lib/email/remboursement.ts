@@ -43,6 +43,46 @@ export async function sendRemboursementCreatedEmail(params: RemboursementCreated
   ));
 }
 
+// Une demande validée par le trésorier attend la contresignature du RG.
+interface RemboursementAContresignerParams {
+  to: string[]; // emails des RG du groupe
+  rbtId: string;
+  demandeur: string;
+  natureDescription: string;
+  amountCents: number;
+  appUrl: string;
+}
+
+export async function sendRemboursementAContresignerEmail(
+  params: RemboursementAContresignerParams,
+): Promise<void> {
+  if (params.to.length === 0) return;
+  const url = `${params.appUrl.replace(/\/$/, '')}/remboursements/${params.rbtId}`;
+  const text = [
+    `Bonjour,`,
+    ``,
+    `Une demande de remboursement validée par le trésorier attend ta contresignature :`,
+    ``,
+    `  • Demandeur : ${params.demandeur}`,
+    `  • Nature : ${params.natureDescription}`,
+    `  • Montant : ${formatAmount(params.amountCents)}`,
+    `  • Référence : ${params.rbtId}`,
+    ``,
+    `Pour la contresigner :`,
+    `  ${url}`,
+    ``,
+    `À bientôt sur Baloo.`,
+  ].join('\n');
+
+  await Promise.all(params.to.map((to) =>
+    sendMail({
+      to,
+      subject: `Remboursement à contresigner — ${params.demandeur} (${formatAmount(params.amountCents)})`,
+      text,
+    }),
+  ));
+}
+
 interface RemboursementStatusChangedParams {
   to: string;
   invitedName: string | null;

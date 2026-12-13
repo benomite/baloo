@@ -1,7 +1,8 @@
 // Création complète d'une demande de remboursement, la même depuis l'app
 // (server action `createRemboursement`) et depuis le MCP
 // (`create_remboursement`) : demande + lignes + pièces + signature du
-// demandeur + feuille PDF + notification des trésoriers.
+// demandeur + feuille PDF + notification des trésoriers (cf.
+// demande-notifications).
 //
 // PAS de 'use server' — cf. AGENTS.md §'use server' ≠ helpers serveur.
 // Pas de `next/headers` non plus : l'appelant fournit IP / user agent
@@ -13,11 +14,8 @@ import type { Remboursement } from '../types';
 import { getGroupe } from './groupes';
 import { computeKmAmountCents } from './km';
 import { signAndRefreshRemboursementPdf } from './remboursement-signing';
-import { sendRemboursementCreatedEmail } from '../email/remboursement';
-import { resolveAppUrl } from '../app-url';
+import { notifierRemboursementCree } from './demande-notifications';
 import { logError } from '../log';
-
-const ADMIN_ROLES = ['tresorier', 'RG'];
 
 export interface DemandeLigneInput {
   type: 'depense' | 'km';
@@ -119,51 +117,24 @@ export async function createDemandeRemboursement(
     logError('remboursements', 'Signature + génération PDF feuille échouée', err);
   }
 
-  // Les trésoriers sont prévenus d'une demande d'un membre ; pas de celle
-  // d'un admin (il la traite lui-même), ni de leur propre saisie.
-  if (!ADMIN_ROLES.includes(input.owner.role)) {
-    const destinataires = (await listTresorierEmails(acteur.groupId)).filter(
-      (e) => e !== acteur.email,
-    );
-    if (destinataires.length > 0) {
-      try {
-        await sendRemboursementCreatedEmail({
-          to: destinataires,
-          rbtId: created.id,
-          demandeur: fullName,
-          natureDescription:
-            lignes.length === 1 ? lignes[0].nature : `${lignes.length} lignes de dépense`,
-          amountCents: total,
-          dateDepense: lignes[0].date,
-          appUrl: input.appUrl ?? (await resolveAppUrl()),
-        });
-      } catch (err) {
-        logError('remboursements', 'Notif admins échouée', err);
-      }
-    }
-  }
+  // Trésoriers prévenus, sauf qui saisit — même règle pour toute demande,
+  // y compris saisie par un admin pour quelqu'un d'autre (#73).
+  await notifierRemboursementCree(
+    acteur,
+    {
+      id: created.id,
+      demandeur: fullName,
+      natureDescription:
+        lignes.length === 1 ? lignes[0].nature : `${lignes.length} lignes de dépense`,
+      amount_cents: total,
+      date_depense: lignes[0].date,
+    },
+    input.appUrl,
+  );
 
   return (await getDb()
     .prepare('SELECT * FROM remboursements WHERE id = ?')
     .get<Remboursement>(created.id))!;
-}
-
-// Emails des TRÉSORIERS actifs du groupe donné — destinataires des
-// notifications « générales » (nouveau dépôt de justif, nouveau
-// remboursement). Les RG ne sont volontairement PAS notifiés de ces
-// événements courants (choix produit 2026-07-04) ; ils gardent leur accès
-// admin (cf. ADMIN_ROLES, non lié à ces notifs). Le filtre `group_id = ?`
-// garantit l'isolation multi-tenant. `db` injectable pour les tests.
-export async function listTresorierEmails(
-  groupId: string,
-  db: Pick<ReturnType<typeof getDb>, 'prepare'> = getDb(),
-): Promise<string[]> {
-  const rows = await db
-    .prepare(
-      "SELECT email FROM users WHERE group_id = ? AND statut = 'actif' AND role = 'tresorier'",
-    )
-    .all<{ email: string }>(groupId);
-  return rows.map((r) => r.email);
 }
 
 // Propriétaire d'une demande saisie pour quelqu'un (MCP) : le compte du

@@ -123,7 +123,7 @@ export function registerInboxTools(server: McpServer, ctx: McpContext) {
     async (params) => {
       try {
         const depot = await attachDepotToEcriture(
-          { groupId: ctx.groupId },
+          { groupId: ctx.groupId, userId: ctx.userId },
           params.depot_id,
           params.ecriture_id,
         );

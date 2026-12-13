@@ -39,7 +39,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
       const motif = params.motif?.trim() ?? '';
       if (!params.depot_id || !motif) return refus('Motif obligatoire.');
       try {
-        const depot = await rejectDepot({ groupId: ctx.groupId }, params.depot_id, motif);
+        const depot = await rejectDepot({ groupId: ctx.groupId, userId: ctx.userId }, params.depot_id, motif);
         return json({ ok: true, depot });
       } catch (err) {
         return refus(messageOf(err));
@@ -126,7 +126,7 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
       if (!isAdmin) return refus(adminOnly);
       try {
         const depot = await attachDepotToRemboursement(
-          { groupId: ctx.groupId },
+          { groupId: ctx.groupId, userId: ctx.userId },
           params.depot_id,
           params.remboursement_id,
         );
