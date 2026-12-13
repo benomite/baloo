@@ -34,6 +34,7 @@ import { registerClotureTools } from './tools/cloture';
 import { registerEcrituresCycleVieTools } from './tools/ecritures-cycle-vie';
 import { registerRelanceTools } from './tools/relances';
 import { registerIntranetTools } from './tools/intranet';
+import { registerIntranetPrelevementsTools } from './tools/intranet-prelevements';
 
 // #86 : +4 tools cycle de vie des écritures (supprimer_brouillon,
 // restaurer_ecriture_en_brouillon, purger_ecritures_supprimees_cw, resync_ecriture).
@@ -148,4 +149,7 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
 
   // #112 — Intranet SGDF en lecture seule (intranet_connexion, 1 tool).
   registerIntranetTools(server, ctx);
+
+  // #113 — prélèvements du national (Journal structure, 1 tool).
+  registerIntranetPrelevementsTools(server, ctx);
 }
