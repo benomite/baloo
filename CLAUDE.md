@@ -44,6 +44,7 @@ Le MCP Baloo expose les outils suivants :
 - `create_depot_cheques` / `list_depots_cheques` — dépôts chèques (banque + ANCV).
 - `attach_justificatif` / `list_justificatifs` — pièces justificatives.
 - `import_comptaweb_csv` — import d'un export Comptaweb pour rapprochement.
+- `export_ecritures_csv` — export CSV des écritures (texte), identique à l'export de la page /ecritures : mêmes colonnes, mêmes filtres, plafond 10 000 lignes.
 - `recherche` — recherche libre sur toutes les tables.
 - `list_categories` / `list_unites` / `list_modes_paiement` / `list_activites` — données de référence.
 
