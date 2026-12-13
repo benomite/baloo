@@ -7,6 +7,8 @@ import {
   updateDepot,
   getDepot,
   canEditDepot,
+  canResubmitDepot,
+  resoumettreDepot,
   attachDepotToRemboursement,
   shareDepotToEcriture,
 } from '@/lib/services/depots';
@@ -118,6 +120,80 @@ export function registerDepotsTools(server: McpServer, ctx: McpContext) {
         return json({ ok: true, depot });
       } catch (err) {
         return serviceError(err, 'Vérifie les identifiants (category_id, unite_id… via list_categories / list_unites).');
+      }
+    },
+  );
+
+  server.tool(
+    'reopen_depot',
+    'Rouvre un dépôt « rejeté » : le corrige et le remet « à traiter » (même effet que la resoumission par le déposeur dans l’app). Trésorier / RG : tout dépôt ; autres rôles : leurs propres dépôts, sans l’imputation. `titre` obligatoire ; pour les autres champs, seuls ceux fournis changent (null = effacer). Le rejet précédent et son motif sont archivés dans l’historique du dépôt. Écrit dans Baloo et envoie un email aux trésoriers actifs (sauf l’auteur) pour dire que le dépôt revient après un rejet (best-effort : un échec d’envoi est loggé) ; aucun appel Comptaweb. Renvoie { ok: true, depot } ; erreur (isError) si le dépôt n’est pas « rejeté », est rattaché, ou n’est pas à toi.',
+    {
+      depot_id: z.string(),
+      titre: z.string().describe('Titre (obligatoire)'),
+      description: z.string().nullable().optional(),
+      category_id: z.string().nullable().optional(),
+      unite_id: z.string().nullable().optional(),
+      montant: z.string().nullable().optional().describe('Montant (ex: "42,50")'),
+      date_estimee: z.string().nullable().optional().describe('YYYY-MM-DD'),
+      carte_id: z.string().nullable().optional(),
+      activite_id: z.string().nullable().optional(),
+    },
+    async (params) => {
+      if (!isAdmin && !SUBMIT_ROLES.includes(ctx.role)) {
+        return forbiddenError('rouvrir un dépôt', 'aux rôles qui déposent des justificatifs');
+      }
+      const titre = params.titre?.trim() ?? '';
+      if (!titre) return invalidArgError('titre', 'un texte non vide (titre du dépôt, obligatoire)');
+      if (!params.depot_id) return invalidArgError('depot_id', "l'identifiant d'un dépôt rejeté");
+      const existing = await getDepot({ groupId: ctx.groupId }, params.depot_id);
+      if (!existing || !canResubmitDepot(existing, { userId: ctx.userId, isAdmin })) {
+        return refus(
+          'Dépôt introuvable ou non rouvrable.',
+          'Seul un dépôt « rejeté » et non rattaché, à toi (ou à tout le monde pour un trésorier / RG), peut être rouvert.',
+        );
+      }
+      let amount_cents: number | null = existing.amount_cents;
+      if (params.montant !== undefined) {
+        amount_cents = null;
+        const amountRaw = params.montant?.trim();
+        if (amountRaw) {
+          try {
+            amount_cents = parseAmount(amountRaw);
+          } catch {
+            return invalidArgError('montant', 'un montant au format français, ex. "12,50"', amountRaw);
+          }
+        }
+      }
+      const pick = <T,>(given: T | undefined, current: T): T => (given === undefined ? current : given);
+      const imputation = isAdmin
+        ? {
+            category_id: pick(params.category_id, existing.category_id) || null,
+            unite_id: pick(params.unite_id, existing.unite_id) || null,
+            carte_id: pick(params.carte_id, existing.carte_id) || null,
+            activite_id: pick(params.activite_id, existing.activite_id) || null,
+          }
+        : {
+            category_id: existing.category_id,
+            unite_id: existing.unite_id,
+            carte_id: existing.carte_id,
+            activite_id: existing.activite_id,
+          };
+      try {
+        const depot = await resoumettreDepot(
+          { groupId: ctx.groupId, userId: ctx.userId, isAdmin },
+          params.depot_id,
+          {
+            titre,
+            description:
+              params.description === undefined ? existing.description : params.description?.trim() || null,
+            ...imputation,
+            amount_cents,
+            date_estimee: pick(params.date_estimee, existing.date_estimee) || null,
+          },
+        );
+        return json({ ok: true, depot });
+      } catch (err) {
+        return serviceError(err, 'Vérifie depot_id : seul un dépôt « rejeté » non rattaché peut être rouvert.');
       }
     },
   );
