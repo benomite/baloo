@@ -16,14 +16,11 @@ vi.mock('./remboursements', () => ({
 
 vi.mock('./remboursement-signing', () => ({
   signAndRefreshRemboursementPdf: vi.fn(async () => {}),
+  expireValidationSignaturesAndRefresh: vi.fn(async () => {}),
 }));
 
 vi.mock('../email/remboursement', () => ({
   sendRemboursementStatusChangedEmail: vi.fn(async () => {}),
-}));
-
-vi.mock('./signatures', () => ({
-  supersedeSignatures: vi.fn(async () => 2),
 }));
 
 vi.mock('./demande-notifications', () => ({
@@ -37,9 +34,11 @@ vi.mock('../log', () => ({
 
 import { applyRemboursementTransition } from './remboursement-transition';
 import { getRemboursement, updateRemboursement } from './remboursements';
-import { supersedeSignatures } from './signatures';
 import { notifierRemboursementRessoumis } from './demande-notifications';
-import { signAndRefreshRemboursementPdf } from './remboursement-signing';
+import {
+  signAndRefreshRemboursementPdf,
+  expireValidationSignaturesAndRefresh,
+} from './remboursement-signing';
 import { sendRemboursementStatusChangedEmail } from '../email/remboursement';
 
 const CTX = {
@@ -193,7 +192,7 @@ describe('applyRemboursementTransition', () => {
       const ctx = { ...CTX, role: 'chef', userId: 'u-chef', email: 'chef@test.com' };
       const r = await applyRemboursementTransition(ctx, 'RBT-2026-001', 'a_traiter');
       expect(r).toEqual({ ok: true });
-      expect(supersedeSignatures).toHaveBeenCalledWith('remboursement', 'RBT-2026-001');
+      expect(expireValidationSignaturesAndRefresh).toHaveBeenCalledWith('g-test', 'RBT-2026-001');
       const patch = vi.mocked(updateRemboursement).mock.calls[0][2];
       expect(patch).toMatchObject({ status: 'a_traiter' });
       expect(patch).not.toHaveProperty('motif_refus');
@@ -216,14 +215,14 @@ describe('applyRemboursementTransition', () => {
       const r = await applyRemboursementTransition(ctx, 'RBT-2026-001', 'a_traiter');
       expect(r).toMatchObject({ ok: false, reason: 'wrong_role' });
       expect(updateRemboursement).not.toHaveBeenCalled();
-      expect(supersedeSignatures).not.toHaveBeenCalled();
+      expect(expireValidationSignaturesAndRefresh).not.toHaveBeenCalled();
     });
 
     it('depuis un autre statut que refuse : wrong_source, rien n’est touché', async () => {
       const ctx = { ...CTX, role: 'chef', userId: 'u-chef' };
       const r = await applyRemboursementTransition(ctx, 'RBT-2026-001', 'a_traiter');
       expect(r).toMatchObject({ ok: false, reason: 'wrong_source' });
-      expect(supersedeSignatures).not.toHaveBeenCalled();
+      expect(expireValidationSignaturesAndRefresh).not.toHaveBeenCalled();
     });
   });
 });

@@ -4,9 +4,11 @@
 import { getDb } from '../db';
 import { getRemboursement, updateRemboursement } from './remboursements';
 import { getRembsTransitionGuard, ROLE_DEMANDEUR } from './remboursements-transitions';
-import { signAndRefreshRemboursementPdf } from './remboursement-signing';
+import {
+  signAndRefreshRemboursementPdf,
+  expireValidationSignaturesAndRefresh,
+} from './remboursement-signing';
 import { sendRemboursementStatusChangedEmail } from '../email/remboursement';
-import { supersedeSignatures } from './signatures';
 import { notifierRgAContresigner, notifierRemboursementRessoumis } from './demande-notifications';
 import { resolveAppUrl } from '../app-url';
 import { logError } from '../log';
@@ -130,7 +132,7 @@ export async function applyRemboursementTransition(
   // comptent plus (marquées périmées, jamais supprimées). Le motif du refus
   // reste sur la demande : il fait partie de son historique.
   if (targetStatus === 'a_traiter') {
-    await supersedeSignatures('remboursement', id);
+    await expireValidationSignaturesAndRefresh(ctx.groupId, id);
   }
 
   // 5. Mise à jour BDD
