@@ -5,7 +5,19 @@ import { registerDepotsTools } from '../depots';
 const svc = vi.hoisted(() => ({
   rejectDepot: vi.fn(async (_c: unknown, id: string, motif: string) => ({ id, statut: 'rejete', motif_rejet: motif })),
   updateDepot: vi.fn(async (_c: unknown, id: string, input: { titre: string }) => ({ id, ...input })),
-  getDepot: vi.fn(async (_c: unknown, id: string) => ({ id, statut: 'a_traiter', submitted_by_user_id: 'u-owner' })),
+  getDepot: vi.fn(async (_c: unknown, id: string) => ({
+    id,
+    statut: 'a_traiter',
+    submitted_by_user_id: 'u-owner',
+    titre: 'Ancien',
+    description: 'Desc',
+    amount_cents: 4250,
+    date_estimee: '2026-05-01',
+    category_id: 'cat1',
+    unite_id: 'u1',
+    carte_id: 'c1',
+    activite_id: 'a1',
+  })),
   attachDepotToRemboursement: vi.fn(async (_c: unknown, id: string) => ({ id, statut: 'rattache' })),
   shareDepotToEcriture: vi.fn(async () => ({ copied: 2 })),
 }));
@@ -81,6 +93,46 @@ describe('depots tools (#87)', () => {
 
     const owner = captureTools(registerDepotsTools, { role: 'chef', userId: 'u-owner' });
     expect((await run(owner, 'update_depot', { depot_id: 'D1', titre: 'T' })).ok).toBe(true);
+  });
+
+  it('update_depot : seul le titre fourni → description, montant, imputation conservés', async () => {
+    await run(admin, 'update_depot', { depot_id: 'D1', titre: 'Nouveau' });
+    expect(svc.updateDepot).toHaveBeenCalledWith({ groupId: 'g-test' }, 'D1', {
+      titre: 'Nouveau',
+      description: 'Desc',
+      amount_cents: 4250,
+      date_estimee: '2026-05-01',
+      category_id: 'cat1',
+      unite_id: 'u1',
+      carte_id: 'c1',
+      activite_id: 'a1',
+    });
+  });
+
+  it('update_depot : null explicite efface le champ', async () => {
+    await run(admin, 'update_depot', { depot_id: 'D1', titre: 'T', montant: null, unite_id: null });
+    expect(svc.updateDepot).toHaveBeenCalledWith(
+      { groupId: 'g-test' },
+      'D1',
+      expect.objectContaining({ amount_cents: null, unite_id: null, category_id: 'cat1' }),
+    );
+  });
+
+  it('update_depot : un non-admin ne peut pas changer l’imputation', async () => {
+    const owner = captureTools(registerDepotsTools, { role: 'chef', userId: 'u-owner' });
+    await run(owner, 'update_depot', {
+      depot_id: 'D1',
+      titre: 'T',
+      category_id: 'autre',
+      unite_id: null,
+      carte_id: 'autre',
+      activite_id: null,
+    });
+    expect(svc.updateDepot).toHaveBeenCalledWith(
+      { groupId: 'g-test' },
+      'D1',
+      expect.objectContaining({ category_id: 'cat1', unite_id: 'u1', carte_id: 'c1', activite_id: 'a1' }),
+    );
   });
 
   it('attach_depot_to_remboursement : succès, refus de rôle et refus du service', async () => {
