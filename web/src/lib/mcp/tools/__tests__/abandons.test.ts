@@ -22,13 +22,25 @@ vi.mock('@/lib/services/abandons', async (importOriginal) => ({
   createAbandon: vi.fn(async () => FAKE),
   updateAbandon: vi.fn(async () => FAKE),
   getAbandon: vi.fn(async () => FAKE),
-  editAbandon: vi.fn(async () => FAKE),
   canEditAbandon: (await importOriginal<typeof import('@/lib/services/abandons')>())
     .canEditAbandon,
 }));
 
 vi.mock('@/lib/services/abandon-transition', () => ({
   applyAbandonTransition: vi.fn(async () => ({ ok: true })),
+}));
+
+vi.mock('@/lib/services/abandon-signing', async (importOriginal) => ({
+  AbandonAttestationError: (await importOriginal<typeof import('@/lib/services/abandon-signing')>())
+    .AbandonAttestationError,
+  declareAbandon: vi.fn(async () => FAKE),
+  reviseAbandon: vi.fn(async () => FAKE),
+}));
+
+vi.mock('@/lib/db', () => ({
+  getDb: () => ({
+    prepare: () => ({ get: async () => ({ email: 'treso@ex.org', nom_affichage: 'Tess' }) }),
+  }),
 }));
 
 vi.mock('@/lib/ids', () => ({
@@ -62,6 +74,7 @@ describe('abandons tools (Vague 3 + parité MCP)', () => {
 
   it('create_abandon parse montant', async () => {
     const r = await tools.create_abandon.handler({
+      attestation: true,
       donateur: 'Jean Dupont',
       montant: '42,50',
       date_depense: '2026-05-10',
@@ -79,8 +92,9 @@ describe('abandons tools (Vague 3 + parité MCP)', () => {
     expect(parsed.id).toBe('ABF-2026-001');
   });
 
-  it('update_abandon édite les champs métier d’une demande à traiter', async () => {
-    const { getAbandon, editAbandon } = await import('@/lib/services/abandons');
+  it('update_abandon édite les champs métier d’une demande à traiter (re-signature)', async () => {
+    const { getAbandon } = await import('@/lib/services/abandons');
+    const { reviseAbandon } = await import('@/lib/services/abandon-signing');
     vi.mocked(getAbandon).mockResolvedValueOnce({
       ...FAKE,
       prenom: 'Jean',
@@ -91,9 +105,10 @@ describe('abandons tools (Vague 3 + parité MCP)', () => {
       id: 'ABF-2026-001',
       montant: '45,10',
       date_depense: '2027-01-03',
+      attestation: true,
     });
-    expect(editAbandon).toHaveBeenCalledWith(
-      expect.anything(),
+    expect(reviseAbandon).toHaveBeenCalledWith(
+      expect.objectContaining({ groupId: 'g-test', userId: 'u-test', email: 'treso@ex.org' }),
       'ABF-2026-001',
       expect.objectContaining({
         amount_cents: 4510,
@@ -102,14 +117,20 @@ describe('abandons tools (Vague 3 + parité MCP)', () => {
         donateur: 'Jean Dupont',
         nature: 'Carburant',
       }),
+      { attestation: true },
     );
   });
 
   it('update_abandon refuse les champs métier hors a_traiter', async () => {
-    const { getAbandon, editAbandon } = await import('@/lib/services/abandons');
+    const { getAbandon } = await import('@/lib/services/abandons');
+    const { reviseAbandon } = await import('@/lib/services/abandon-signing');
     vi.mocked(getAbandon).mockResolvedValueOnce({ ...FAKE, status: 'valide' } as never);
-    const r = await tools.update_abandon.handler({ id: 'ABF-2026-001', montant: '1,00' });
-    expect(editAbandon).not.toHaveBeenCalled();
+    const r = await tools.update_abandon.handler({
+      id: 'ABF-2026-001',
+      montant: '1,00',
+      attestation: true,
+    });
+    expect(reviseAbandon).not.toHaveBeenCalled();
     expect(JSON.stringify(r)).toMatch(/non modifiable/);
   });
 
