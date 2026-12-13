@@ -9,6 +9,8 @@ import {
   updateDepot as updateDepotService,
   getDepot as getDepotService,
   canEditDepot,
+  canResubmitDepot,
+  resoumettreDepot as resoumettreDepotService,
   attachDepotToEcriture as attachDepotToEcritureService,
   attachDepotToRemboursement as attachDepotToRemboursementService,
   shareDepotToEcriture as shareDepotToEcritureService,
@@ -194,6 +196,63 @@ export async function updateDepot(formData: FormData): Promise<void> {
   revalidatePath('/depots/mes');
   revalidatePath(`/depots/${id}`);
   redirect(done('updated=' + encodeURIComponent(id)));
+}
+
+// Le déposeur (ou un admin) corrige un dépôt rejeté et le resoumet : retour
+// « à traiter », trésoriers prévenus par le service. Même forme que updateDepot.
+export async function resubmitDepot(formData: FormData): Promise<void> {
+  const ctx = await getCurrentContext();
+  const isAdmin = isAdminRole(ctx.role);
+  const id = formData.get('id') as string | null;
+  if (!isAdmin && !isSubmitRole(ctx.role)) {
+    redirect('/depots/mes?error=' + encodeURIComponent('Rôle non autorisé.'));
+  }
+  if (!id) redirect('/depots/mes?error=' + encodeURIComponent('Dépôt introuvable.'));
+  const back = (query: string) => `/depots/${encodeURIComponent(id)}/edit?${query}`;
+  const titre = (formData.get('titre') as string | null)?.trim() ?? '';
+  if (!titre) redirect(back('error=' + encodeURIComponent('Titre obligatoire.')));
+
+  const existing = await getDepotService({ groupId: ctx.groupId }, id);
+  if (!existing || !canResubmitDepot(existing, { userId: ctx.userId, isAdmin })) {
+    redirect('/depots/mes?error=' + encodeURIComponent('Dépôt introuvable ou non resoumettable.'));
+  }
+  const imputation = isAdmin
+    ? {
+        category_id: (formData.get('category_id') as string | null) || null,
+        unite_id: (formData.get('unite_id') as string | null) || null,
+        carte_id: (formData.get('carte_id') as string | null) || null,
+        activite_id: (formData.get('activite_id') as string | null) || null,
+      }
+    : {
+        category_id: existing.category_id,
+        unite_id: existing.unite_id,
+        carte_id: existing.carte_id,
+        activite_id: existing.activite_id,
+      };
+  const amountRaw = (formData.get('amount') as string | null)?.trim() || null;
+  let amount_cents: number | null = null;
+  if (amountRaw) {
+    try {
+      amount_cents = parseAmount(amountRaw);
+    } catch {
+      redirect(back('error=' + encodeURIComponent(`Montant invalide : "${amountRaw}". Utilise le format 12,50.`)));
+    }
+  }
+  try {
+    await resoumettreDepotService({ groupId: ctx.groupId, userId: ctx.userId, isAdmin }, id, {
+      titre,
+      description: (formData.get('description') as string | null)?.trim() || null,
+      amount_cents,
+      date_estimee: (formData.get('date_estimee') as string | null) || null,
+      ...imputation,
+    });
+  } catch (err) {
+    redirect(back('error=' + encodeURIComponent(err instanceof Error ? err.message : String(err))));
+  }
+  revalidatePath('/depots');
+  revalidatePath('/depots/mes');
+  revalidatePath(`/depots/${id}`);
+  redirect(`/depots/${encodeURIComponent(id)}?resubmitted=1`);
 }
 
 export async function attachDepotToEcriture(formData: FormData): Promise<void> {

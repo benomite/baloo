@@ -10,7 +10,7 @@ import { CategoryPicker } from '@/components/shared/category-picker';
 import { PendingButton } from '@/components/shared/pending-button';
 import { getCurrentContext } from '@/lib/context';
 import { isAdminRole } from '@/components/layout/nav-config';
-import { canEditDepot, canViewDepot, getDepot, type Depot } from '@/lib/services/depots';
+import { canEditDepot, canResubmitDepot, canViewDepot, getDepot, type Depot } from '@/lib/services/depots';
 import {
   listUnites,
   listCategories,
@@ -18,7 +18,7 @@ import {
   getTopCategoryIds,
   listSelectableActivites,
 } from '@/lib/queries/reference';
-import { updateDepot } from '@/lib/actions/depots';
+import { updateDepot, resubmitDepot } from '@/lib/actions/depots';
 import { formatAmount } from '@/lib/format';
 import { keepSelectable, isUnmapped } from '@/lib/selectable';
 
@@ -42,7 +42,8 @@ export default async function EditDepotPage({
   if (!depot) notFound();
   const actor = { userId: ctx.userId, isAdmin: isAdminRole(ctx.role) };
   if (!canViewDepot(depot, actor)) notFound();
-  if (!canEditDepot(depot, actor)) {
+  const resubmit = canResubmitDepot(depot, actor);
+  if (!canEditDepot(depot, actor) && !resubmit) {
     redirect(
       `/depots/${id}?error=` +
         encodeURIComponent('Ce dépôt n’est plus modifiable (il n’est plus à traiter).'),
@@ -59,8 +60,12 @@ export default async function EditDepotPage({
     <div className="max-w-3xl mx-auto">
       <PageHeader
         eyebrow={{ label: 'Dépôt', href: `/depots/${id}` }}
-        title={`Modifier ${depot.id}`}
-        subtitle="Tu peux corriger le dépôt tant que le trésorier ne l’a pas traité."
+        title={`${resubmit ? 'Corriger' : 'Modifier'} ${depot.id}`}
+        subtitle={
+          resubmit
+            ? 'Corrige le dépôt puis resoumets-le : il revient à la trésorerie.'
+            : 'Tu peux corriger le dépôt tant que le trésorier ne l’a pas traité.'
+        }
       />
 
       {sp.error && (
@@ -68,8 +73,13 @@ export default async function EditDepotPage({
           {sp.error}
         </Alert>
       )}
+      {resubmit && (
+        <Alert variant="error" className="mb-6">
+          Dépôt rejeté{depot.motif_rejet ? ` : ${depot.motif_rejet}` : '.'}
+        </Alert>
+      )}
 
-      <form action={updateDepot} className="space-y-6">
+      <form action={resubmit ? resubmitDepot : updateDepot} className="space-y-6">
         <input type="hidden" name="id" value={depot.id} />
         <input type="hidden" name="from" value="detail" />
         <Section title="Le dépôt">
@@ -99,7 +109,7 @@ export default async function EditDepotPage({
           <AccountingFields depot={depot} refs={refs} />
         )}
         <div className="flex justify-end">
-          <PendingButton>Enregistrer les modifications</PendingButton>
+          <PendingButton>{resubmit ? 'Resoumettre le dépôt' : 'Enregistrer les modifications'}</PendingButton>
         </div>
       </form>
     </div>

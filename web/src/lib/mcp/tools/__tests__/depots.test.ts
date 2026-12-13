@@ -18,6 +18,7 @@ const svc = vi.hoisted(() => ({
     carte_id: 'c1',
     activite_id: 'a1',
   })),
+  resoumettreDepot: vi.fn(async (_c: unknown, id: string, input: { titre: string }) => ({ id, statut: 'a_traiter', ...input })),
   attachDepotToRemboursement: vi.fn(async (_c: unknown, id: string) => ({ id, statut: 'rattache' })),
   shareDepotToEcriture: vi.fn(async () => ({ copied: 2 })),
 }));
@@ -26,6 +27,9 @@ vi.mock('@/lib/services/depots', () => ({
   ...svc,
   canEditDepot: (d: { statut: string; submitted_by_user_id: string }, a: { userId: string; isAdmin: boolean }) =>
     d.statut === 'a_traiter' && (a.isAdmin || d.submitted_by_user_id === a.userId),
+  canResubmitDepot: (d: { statut: string; submitted_by_user_id: string }, a: { userId: string; isAdmin: boolean }) =>
+    d.statut === 'rejete' && (a.isAdmin || d.submitted_by_user_id === a.userId),
+  resoumettreDepot: svc.resoumettreDepot,
 }));
 
 type Res = { ok: boolean; error?: string; [k: string]: unknown };
@@ -43,13 +47,20 @@ describe('depots tools (#87)', () => {
   beforeEach(() => vi.clearAllMocks());
   const admin = captureTools(registerDepotsTools);
 
-  it('expose les 4 tools attendus', () => {
+  it('expose les 5 tools attendus', () => {
     expect(Object.keys(admin).sort()).toEqual([
       'attach_depot_to_remboursement',
       'reject_depot',
+      'reopen_depot',
       'share_depot_to_ecriture',
       'update_depot',
     ]);
+  });
+
+  it('reopen_depot refuse un dépôt qui n’est pas rejeté (ici « à traiter ») sans appeler le service', async () => {
+    const msg = await fail(admin, 'reopen_depot', { depot_id: 'D1', titre: 'x' });
+    expect(msg).toMatch(/non rouvrable/);
+    expect(svc.resoumettreDepot).not.toHaveBeenCalled();
   });
 
   it('reject_depot stocke le motif (trimé) via le service', async () => {

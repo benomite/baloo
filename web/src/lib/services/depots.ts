@@ -4,6 +4,7 @@ import { attachJustificatif } from './justificatifs';
 import { STATUT_FUSIONNE } from './ecritures-status';
 import { attachTeleversement, depotFilesSql, type Televersement } from './justif-televersements';
 import {
+  notifierDepotResoumis,
   notifierDepotCree,
   notifierDepotRattache,
   notifierDepotRejete,
@@ -44,6 +45,15 @@ export async function ensureDepotsSchema(): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_depots_group_statut ON depots_justificatifs(group_id, statut);
     CREATE INDEX IF NOT EXISTS idx_depots_submitter ON depots_justificatifs(submitted_by_user_id);
+    CREATE TABLE IF NOT EXISTS depots_rejets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      depot_id TEXT NOT NULL REFERENCES depots_justificatifs(id),
+      motif TEXT,
+      rejete_le TEXT,
+      resoumis_le TEXT NOT NULL,
+      resoumis_par_user_id TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_depots_rejets_depot ON depots_rejets(depot_id);
   `);
   // Migration camps (spec 2026-06-10) : rattachement d'un dépôt à une
   // activité (le camp retrouve ses dépôts via son activite_id).
@@ -72,6 +82,7 @@ export interface Depot {
   statut: DepotStatut;
   ecriture_id: string | null;
   motif_rejet: string | null;
+  remboursement_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -403,6 +414,113 @@ export async function updateDepot(
     groupId,
   );
   return (await db.prepare('SELECT * FROM depots_justificatifs WHERE id = ?').get<Depot>(id))!;
+}
+
+// Resoumission d'un dépôt rejeté : le déposeur (ou un admin) peut le corriger.
+// Un dépôt rejeté n'a ni écriture ni remboursement liés (le rattachement n'est
+// possible que depuis « à traiter ») ; on le vérifie quand même.
+export function canResubmitDepot(
+  depot: Pick<Depot, 'submitted_by_user_id' | 'statut' | 'ecriture_id' | 'remboursement_id'>,
+  actor: { userId: string; isAdmin: boolean },
+): boolean {
+  return (
+    depot.statut === 'rejete' &&
+    !depot.ecriture_id &&
+    !depot.remboursement_id &&
+    canViewDepot(depot, actor)
+  );
+}
+
+export interface DepotRejetHistorique {
+  id: number;
+  depot_id: string;
+  motif: string | null;
+  rejete_le: string | null;
+  resoumis_le: string;
+  resoumis_par_user_id: string | null;
+}
+
+// Rejets passés d'un dépôt (du plus ancien au plus récent). Le rejet en cours
+// reste dans `motif_rejet` ; chaque resoumission archive ici le précédent.
+export async function listRejetsDepot(
+  { groupId }: { groupId: string },
+  depotId: string,
+): Promise<DepotRejetHistorique[]> {
+  await ensureDepotsSchema();
+  return await getDb()
+    .prepare(
+      `SELECT r.* FROM depots_rejets r
+       JOIN depots_justificatifs d ON d.id = r.depot_id
+       WHERE r.depot_id = ? AND d.group_id = ?
+       ORDER BY r.id ASC`,
+    )
+    .all<DepotRejetHistorique>(depotId, groupId);
+}
+
+export interface ResoumettreActeur {
+  groupId: string;
+  userId: string;
+  isAdmin: boolean;
+}
+
+/**
+ * Corrige et resoumet un dépôt rejeté : retour à « à traiter », les trésoriers
+ * actifs sont prévenus. Le rejet précédent (motif + date) est archivé dans
+ * `depots_rejets` avant d'effacer `motif_rejet` — rien n'est écrasé sans trace.
+ * Réservé au déposeur ou à un admin ; refusé si le dépôt est rattaché.
+ */
+export async function resoumettreDepot(
+  { groupId, userId, isAdmin }: ResoumettreActeur,
+  id: string,
+  input: UpdateDepotInput,
+): Promise<Depot> {
+  await ensureDepotsSchema();
+  if (!input.titre?.trim()) throw new Error('Titre obligatoire.');
+  const db = getDb();
+  const existing = await db
+    .prepare('SELECT * FROM depots_justificatifs WHERE id = ? AND group_id = ?')
+    .get<Depot & { remboursement_id: string | null }>(id, groupId);
+  if (!existing) throw new Error(`Dépôt ${id} introuvable.`);
+  if (!canViewDepot(existing, { userId, isAdmin })) {
+    throw new Error('Seul le déposeur (ou un trésorier / RG) peut resoumettre ce dépôt.');
+  }
+  if (existing.statut !== 'rejete') {
+    throw new Error(`Dépôt ${existing.statut === 'rattache' ? 'déjà rattaché' : 'non rejeté'} (statut ${existing.statut}), impossible de le resoumettre.`);
+  }
+  if (existing.ecriture_id || existing.remboursement_id) {
+    throw new Error('Dépôt rattaché, impossible de le resoumettre.');
+  }
+  const now = currentTimestamp();
+  await db
+    .prepare(
+      `INSERT INTO depots_rejets (depot_id, motif, rejete_le, resoumis_le, resoumis_par_user_id)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(id, existing.motif_rejet, existing.updated_at, now, userId);
+  await db
+    .prepare(
+      `UPDATE depots_justificatifs
+       SET statut = 'a_traiter', motif_rejet = NULL,
+           titre = ?, description = ?, category_id = ?, unite_id = ?, amount_cents = ?,
+           date_estimee = ?, carte_id = ?, activite_id = ?, updated_at = ?
+       WHERE id = ? AND group_id = ? AND statut = 'rejete'`,
+    )
+    .run(
+      input.titre.trim(),
+      input.description?.trim() || null,
+      input.category_id || null,
+      input.unite_id || null,
+      input.amount_cents ?? null,
+      input.date_estimee || null,
+      input.carte_id || null,
+      input.activite_id || null,
+      now,
+      id,
+      groupId,
+    );
+  const updated = (await db.prepare('SELECT * FROM depots_justificatifs WHERE id = ?').get<Depot>(id))!;
+  await notifierDepotResoumis(userId, updated, existing.motif_rejet);
+  return updated;
 }
 
 export async function attachDepotToEcriture(
