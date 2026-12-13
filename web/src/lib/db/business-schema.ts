@@ -545,6 +545,17 @@ export async function ensureBusinessSchema(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_rbt_demandeur ON remboursements(demandeur);
     CREATE INDEX IF NOT EXISTS idx_rbt_edit_token ON remboursements(edit_token);
     CREATE INDEX IF NOT EXISTS idx_rbt_validate_token ON remboursements(validate_token);
+    -- Historique d'un remboursement (#150) : refus (avec son motif) et
+    -- resoumission. Jamais effacé : motif_refus ne garde que le dernier refus.
+    CREATE TABLE IF NOT EXISTS remboursements_historique (
+      id TEXT PRIMARY KEY,
+      remboursement_id TEXT NOT NULL REFERENCES remboursements(id),
+      evenement TEXT NOT NULL,
+      motif TEXT,
+      acteur_user_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_remboursements_historique_rbt ON remboursements_historique(remboursement_id);
 
     -- abandons_frais : avec submitted_by_user_id, status (workflow
     -- a_traiter / valide / envoye_national + refuse), motif_refus,
