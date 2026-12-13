@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpContext } from './auth';
 import { registerOverviewTools } from './tools/overview';
+import { registerQueFaireTools } from './tools/que-faire';
 import { registerEcrituresTools } from './tools/ecritures';
 import { registerRechercheTools } from './tools/recherche';
 import { registerReferenceTools } from './tools/reference';
@@ -72,6 +73,8 @@ import { registerAnneeTools } from './tools/annee';
 export function registerAllTools(server: McpServer, ctx: McpContext): void {
   // Phase 1 — tools historiques (3)
   registerOverviewTools(server, ctx);
+  // #74 — que_faire : « que dois-je faire maintenant ? » en un appel.
+  registerQueFaireTools(server, ctx);
   registerEcrituresTools(server, ctx);
   registerRechercheTools(server, ctx);
 

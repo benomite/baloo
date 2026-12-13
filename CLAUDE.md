@@ -34,6 +34,7 @@ Le MCP Baloo expose les outils suivants :
 
 **Compta opérationnelle** :
 - `vue_ensemble` — état global de la trésorerie (à appeler en début de session).
+- `que_faire` — « que dois-je faire maintenant ? » en un appel : tâches en retard et échéances proches, sync Comptaweb (divergentes, à relancer), remboursements / abandons / dépôts en attente, brouillons à compléter, écritures sans justificatif. Classé par urgence, compteurs + premiers items ; chaque item dit ce qui est attendu et le tool qui le règle. Suite via `offset` ou `categorie`.
 - `list_ecritures` / `update_ecriture` — journal des dépenses/recettes (consultation + préparation/enrichissement des brouillons). **Pas de création d'écriture dans Comptaweb via MCP** (ADR-037) : Baloo prépare des brouillons, la matérialisation dans CW est une action humaine via l'UI. **Titre parlant** : une écriture avec `titre_a_renommer: 1` a encore son libellé bancaire brut (« PAIEMENT C. PROC … ») ; proposer un titre clair via `update_ecriture(description=...)` fait partie du nettoyage d'un brouillon (non bloquant). Ce titre part dans CW à la validation.
 - `fusionner_brouillons` — fusionne plusieurs brouillons en une écriture (famille qui paie en plusieurs virements) : la cible prend la somme, les pièces et les notes ; les absorbés passent en `fusionne` (jamais supprimés, la sync ne les recrée pas) et restent visibles via `list_ecritures(status='fusionne')`. Brouillons uniquement.
 - `create_remboursement` / `list_remboursements` / `update_remboursement` — suivi remboursements.
