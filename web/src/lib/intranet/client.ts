@@ -5,8 +5,8 @@ import * as cheerio from 'cheerio';
 import { clearStoredSession, readStoredSession, writeStoredSession } from '../comptaweb/session-store';
 import { resolveComptawebCredentials } from '../services/comptaweb-credentials';
 import { IntranetSessionExpiredError, intranetBaseUrl, isAuthRedirect, performIntranetLogin } from './auth';
-import { buildPostbackBody, parseAspNetForm, postbackControl, type AspNetForm } from './aspnet-form';
-import { ALLOWED_PAGES, assertRequestAllowed, type IntranetPageKey, type PostbackKind } from './guard';
+import { buildPostbackBody, parseAspNetForm, postbackControls, type AspNetForm } from './aspnet-form';
+import { ALLOWED_PAGES, IntranetForbiddenError, assertRequestAllowed, type IntranetPageKey, type PostbackKind } from './guard';
 
 const SESSION_KEY = 'intranet';
 const USER_AGENT = 'baloo-compta/0.1 (+https://github.com/benomite/baloo)';
@@ -116,8 +116,17 @@ export class IntranetClient {
 
   private async post(current: IntranetPage, input: PostbackInput): Promise<Response> {
     const path = ALLOWED_PAGES[current.page];
-    assertRequestAllowed('POST', path, { kind: input.kind, control: postbackControl(input) });
+    const controls = postbackControls(input);
+    if (!controls.length) assertRequestAllowed('POST', path, { kind: input.kind, control: '' });
+    // Tous les contrôles déclencheurs (cible ET bouton) doivent passer la garde.
+    for (const control of controls) assertRequestAllowed('POST', path, { kind: input.kind, control });
     if (!current.form) throw new Error('Page sans formulaire ASP.NET : postback impossible.');
+    // Une valeur ne peut viser qu'un champ du formulaire parsé : pas de bouton glissé.
+    for (const key of Object.keys(input.values ?? {})) {
+      if (!Object.hasOwn(current.form.fields, key) || key === '__EVENTTARGET' || key === '__EVENTARGUMENT') {
+        throw new IntranetForbiddenError(`Valeur refusée (champ absent du formulaire) : ${key}`);
+      }
+    }
     const body = buildPostbackBody(current.form, input);
     return rawRequest(this.cookie, 'POST', path, body);
   }

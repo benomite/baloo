@@ -53,7 +53,10 @@ export function buildPostbackBody(
   return body;
 }
 
-/** Contrôle réellement déclenché par ce postback (pour la garde). */
-export function postbackControl(opts: { eventTarget?: string; button?: { name: string } }): string {
-  return opts.eventTarget ?? opts.button?.name ?? '';
+/** Tous les contrôles déclencheurs de ce postback (pour la garde) : cible ET bouton. */
+export function postbackControls(opts: { eventTarget?: string; button?: { name: string } }): string[] {
+  const out: string[] = [];
+  if (opts.eventTarget) out.push(opts.eventTarget);
+  if (opts.button) out.push(opts.button.name);
+  return out;
 }

@@ -47,6 +47,34 @@ describe('garde lecture seule de l’Intranet', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('refuse un bouton d’écriture joint à une cible de filtre valide', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const client = new IntranetClient('c=1');
+    await expect(
+      client.postFilter(page, {
+        kind: 'filter',
+        eventTarget: 'ctl00$ddlPeriode',
+        button: { name: 'ctl00$btnSupprimer', value: 'Supprimer' },
+      }),
+    ).rejects.toBeInstanceOf(IntranetForbiddenError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuse une clé de values absente du formulaire parsé (bouton glissé)', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const client = new IntranetClient('c=1');
+    await expect(
+      client.postFilter(page, {
+        kind: 'filter',
+        eventTarget: 'ctl00$ddlPeriode',
+        values: { 'ctl00$btnSupprimer': 'Supprimer' },
+      }),
+    ).rejects.toBeInstanceOf(IntranetForbiddenError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('admet les pages listées et les postbacks de filtre / recherche / export', () => {
     expect(assertRequestAllowed('GET', '/Comptabilite/JournalStructure.aspx')).toBe('journalStructure');
     expect(() => assertRequestAllowed('POST', '/Comptabilite/ExtractionPaiements.aspx', { kind: 'filter', control: 'ctl00$ddlPeriode' })).not.toThrow();
