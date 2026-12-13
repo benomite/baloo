@@ -67,7 +67,10 @@ beforeEach(async () => {
   await db.exec(`
     CREATE TABLE groupes (id TEXT PRIMARY KEY, nom TEXT);
     CREATE TABLE unites (id TEXT PRIMARY KEY, code TEXT);
-    CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, nom_affichage TEXT);
+    CREATE TABLE users (
+      id TEXT PRIMARY KEY, email TEXT, nom_affichage TEXT,
+      group_id TEXT DEFAULT 'g', role TEXT DEFAULT 'membre', statut TEXT DEFAULT 'actif'
+    );
     CREATE TABLE abandons_frais (
       id TEXT PRIMARY KEY, group_id TEXT NOT NULL, donateur TEXT NOT NULL, prenom TEXT,
       nom TEXT, email TEXT, amount_cents INTEGER NOT NULL, date_depense TEXT NOT NULL,
@@ -88,7 +91,8 @@ beforeEach(async () => {
       mime_type TEXT, entity_type TEXT, entity_id TEXT, obsolete_at TEXT, uploaded_at TEXT
     );
     INSERT INTO groupes VALUES ('g', 'Groupe Test');
-    INSERT INTO users VALUES ('u-jean', 'jean@ex.org', 'Jean Test'), ('u-treso', 'treso@ex.org', 'Tess Tréso');
+    INSERT INTO users (id, email, nom_affichage, role) VALUES
+      ('u-jean', 'jean@ex.org', 'Jean Test', 'membre'), ('u-treso', 'treso@ex.org', 'Tess Tréso', 'tresorier');
   `);
 });
 
@@ -220,14 +224,12 @@ describe('via le MCP : mêmes règles', () => {
     const created = parseToolResult(
       await jeanMcp.create_abandon.handler({
         attestation: true,
-        donateur: 'Jean Test',
         prenom: 'Jean',
         nom: 'Test',
         email: 'jean@ex.org',
         montant: '123,40',
         date_depense: '2026-10-04',
         nature: 'Frais km week-end Pionniers',
-        annee_fiscale: '2026',
       }),
     ) as { id: string; submitted_by_user_id: string };
     expect(created.submitted_by_user_id).toBe('u-jean');
@@ -254,11 +256,11 @@ describe('via le MCP : mêmes règles', () => {
   it('create_abandon sans attestation est refusé', async () => {
     const r = await tresoMcp.create_abandon.handler({
       attestation: false,
-      donateur: 'Jean Test',
+      prenom: 'Jean',
+      nom: 'Test',
       montant: '10,00',
       date_depense: '2026-10-04',
       nature: 'Essence',
-      annee_fiscale: '2026',
     });
     expect(JSON.stringify(r)).toMatch(/attestation sur l'honneur/);
     const n = await db.prepare('SELECT COUNT(*) AS n FROM abandons_frais').get<{ n: number }>();

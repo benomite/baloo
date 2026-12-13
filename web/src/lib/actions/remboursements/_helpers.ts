@@ -1,6 +1,6 @@
 import { headers } from 'next/headers';
 import { resolveAppUrl } from '../../app-url';
-import { getDb } from '../../db';
+import { clientMetaFromHeaders, type ClientMeta } from '../../client-meta';
 import { parseAmount } from '../../format';
 import { parseDistanceToDixiemes, computeKmAmountCents } from '../../services/km';
 import { JustificatifValidationError } from '../../services/justificatifs';
@@ -51,34 +51,13 @@ export async function runFormAction(
 
 export const deriveAppUrl = resolveAppUrl;
 
-// Emails des TRÉSORIERS actifs du groupe donné — destinataires des
-// notifications « générales » (nouveau dépôt de justif, nouveau
-// remboursement). Les RG ne sont volontairement PAS notifiés de ces
-// événements courants (choix produit 2026-07-04) ; ils gardent leur accès
-// admin (cf. ADMIN_ROLES, non lié à ces notifs). Le filtre `group_id = ?`
-// garantit l'isolation multi-tenant. `db` injectable pour les tests.
-export async function listTresorierEmails(
-  groupId: string,
-  db: Pick<ReturnType<typeof getDb>, 'prepare'> = getDb(),
-): Promise<string[]> {
-  const rows = await db
-    .prepare(
-      "SELECT email FROM users WHERE group_id = ? AND statut = 'actif' AND role = 'tresorier'",
-    )
-    .all<{ email: string }>(groupId);
-  return rows.map((r) => r.email);
-}
+// Destinataires des notifications « générales » : partagé avec le MCP.
+export { listTresorierEmails } from '../../services/remboursement-demande';
 
-// Récupère IP + user agent depuis les headers Next.js. Vercel set
-// `x-forwarded-for` ; en local on tombe sur `x-real-ip` ou rien.
-export async function captureClientMeta(): Promise<{ ip: string | null; userAgent: string | null }> {
-  const h = await headers();
-  const ip =
-    h.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    h.get('x-real-ip') ||
-    null;
-  const userAgent = h.get('user-agent') || null;
-  return { ip, userAgent };
+// Récupère IP + user agent depuis les headers Next.js (même règle que le
+// MCP, cf. `clientMetaFromHeaders`).
+export async function captureClientMeta(): Promise<ClientMeta> {
+  return clientMetaFromHeaders(await headers());
 }
 
 export interface IdentiteForm {

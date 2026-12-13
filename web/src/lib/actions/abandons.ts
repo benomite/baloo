@@ -5,7 +5,6 @@ import { revalidatePath } from 'next/cache';
 import { resolveAppUrl } from '../app-url';
 import { getCurrentContext } from '../context';
 import { resolveScopedUnite } from '../scope';
-import { getDb } from '../db';
 import {
   canEditAbandon,
   getAbandon,
@@ -28,22 +27,13 @@ import {
   type TeleversementOwner,
 } from '../services/justif-televersements';
 import { parseAmount } from '../format';
-import { sendAbandonCreatedEmail } from '../email/abandon';
+import { notifierAbandonCree } from '../services/abandon-notification';
 import { currentTimestamp } from '../ids';
 import { requireCanSubmit } from '@/lib/auth/access';
 
 const ADMIN_ROLES = ['tresorier', 'RG'];
 
 const deriveAppUrl = resolveAppUrl;
-
-async function listAdminEmails(groupId: string): Promise<string[]> {
-  const rows = await getDb()
-    .prepare(
-      "SELECT email FROM users WHERE group_id = ? AND statut = 'actif' AND role IN ('tresorier', 'RG')",
-    )
-    .all<{ email: string }>(groupId);
-  return rows.map((r) => r.email);
-}
 
 // Champs métier du formulaire abandon, communs à la création et à l'édition.
 // Redirige vers `errorPath` avec le message si une saisie est invalide.
@@ -181,23 +171,7 @@ export async function createAbandon(formData: FormData): Promise<void> {
 
   await attachAbandonFiles(ctx, created.id, { justifs });
 
-  // Notif admins (hors le declarant lui-meme s'il est deja admin).
-  const admins = (await listAdminEmails(ctx.groupId)).filter((e) => e !== ctx.email);
-  if (admins.length > 0) {
-    try {
-      await sendAbandonCreatedEmail({
-        to: admins,
-        abandonId: created.id,
-        donateur: created.donateur,
-        natureDescription: created.nature,
-        amountCents: created.amount_cents,
-        dateDepense: created.date_depense,
-        appUrl: await deriveAppUrl(),
-      });
-    } catch (err) {
-      console.error('[abandons] Notif admins echouee :', err);
-    }
-  }
+  await notifierAbandonCree(ctx, created, await deriveAppUrl());
 
   revalidatePath('/');
   revalidatePath('/abandons');

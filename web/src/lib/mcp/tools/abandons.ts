@@ -17,7 +17,13 @@ import {
 } from '@/lib/services/abandon-signing';
 import { ATTESTATION_RENONCIATION } from '@/lib/abandon-attestation';
 import { currentTimestamp } from '@/lib/ids';
+import { resolveDemandeOwner } from '@/lib/services/remboursement-demande';
+import { notifierAbandonCree } from '@/lib/services/abandon-notification';
+import { attachJustificatif, validateJustifAttachment } from '@/lib/services/justificatifs';
+import { resolveScopedUnite } from '@/lib/scope';
 import { getDb } from '@/lib/db';
+import { logError } from '@/lib/log';
+import { SUBMIT_ROLES } from '@/lib/auth/access';
 
 const ABANDON_STATUS = z.enum(['a_traiter', 'valide', 'envoye_national', 'refuse']);
 
@@ -26,6 +32,20 @@ const ATTESTATION_PARAM = z
   .describe(
     `Signature électronique du donateur : true seulement s'il atteste lui-même sur l'honneur — « ${ATTESTATION_RENONCIATION} ». Ne jamais la cocher à sa place.`,
   );
+
+const FICHIER = z.object({
+  filename: z.string().min(1).describe('Nom du fichier avec extension (ex: ticket.pdf)'),
+  content_base64: z.string().min(1),
+  mime_type: z.string().optional(),
+});
+
+function toFichier(f: z.infer<typeof FICHIER>) {
+  return {
+    filename: f.filename,
+    content: Buffer.from(f.content_base64, 'base64'),
+    mime_type: f.mime_type ?? null,
+  };
+}
 
 export function registerAbandonTools(server: McpServer, ctx: McpContext) {
   const abandonCtx = { groupId: ctx.groupId, scopeUniteIds: ctx.scopeUniteIds ?? null };
@@ -62,55 +82,100 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'create_abandon',
-    "Déclare un abandon de frais (don à l'asso ouvrant droit à reçu fiscal). Comme dans l'app : la feuille d'abandon est générée depuis ces informations et signée électroniquement par le donateur (attestation obligatoire) ; rien à télécharger ni à scanner.",
+    [
+      "Déclare un abandon de frais (don à l'asso ouvrant droit à reçu fiscal), comme le formulaire de l'app :",
+      "la feuille d'abandon est générée depuis ces informations et signée électroniquement par le donateur",
+      "(attestation obligatoire) ; rien à télécharger ni à scanner. L'année fiscale suit la date, les",
+      'trésoriers / RG sont prévenus. La déclaration appartient au compte du groupe qui porte l’email du',
+      "donateur (elle apparaît dans ses « Mes demandes ») ; sans email ou sans compte, elle t'appartient.",
+      'Justificatifs facultatifs, en base64 (au-delà d’environ 4 Mo, dépose-les via l’app).',
+    ].join(' '),
     {
       attestation: ATTESTATION_PARAM,
-      donateur: z.string().describe('Nom de la personne'),
-      prenom: z.string().optional(),
-      nom: z.string().optional(),
-      email: z.string().email().optional(),
+      prenom: z.string().min(1).describe('Prénom du donateur'),
+      nom: z.string().min(1).describe('Nom du donateur'),
+      email: z.string().email().optional().describe('Email du donateur'),
       montant: z.string().describe('Montant abandonné (ex: "42,50")'),
-      date_depense: z.string().describe('Date de la dépense (YYYY-MM-DD)'),
-      nature: z.string().describe('Nature de la dépense'),
+      date_depense: z.string().min(1).describe('Date de la dépense (YYYY-MM-DD)'),
+      nature: z.string().min(1).describe('Nature de la dépense'),
       unite_id: z.string().optional(),
-      annee_fiscale: z.string().describe('Année fiscale pour le CERFA (ex: "2025")'),
       notes: z.string().optional(),
+      justificatifs: z.array(FICHIER).optional().describe('Justificatifs de la dépense'),
     },
     async (params) => {
+      const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
+      if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) return text('Action non autorisée pour ton rôle.');
+      if (params.attestation !== true) return text(new AbandonAttestationError().message);
+
+      let amount_cents: number;
+      let unite_id: string | null;
+      const justifs = (params.justificatifs ?? []).map(toFichier);
+      try {
+        amount_cents = parseAmount(params.montant);
+        unite_id = resolveScopedUnite(ctx.scopeUniteIds ?? [], params.unite_id ?? null);
+        // Fichiers vérifiés avant tout INSERT : pas de déclaration orpheline.
+        for (const f of justifs) {
+          validateJustifAttachment({ filename: f.filename, size: f.content.length, mime_type: f.mime_type });
+        }
+      } catch (err) {
+        return text(err instanceof Error ? err.message : String(err));
+      }
+
+      const prenom = params.prenom.trim();
+      const nom = params.nom.trim();
+      const owner = await resolveDemandeOwner(ctx, params.email ?? null);
+      const actor = await resolveActor();
       let created;
       try {
-        created = await declareAbandon(await resolveActor(), {
-          attestation: params.attestation,
-          donateur: params.donateur,
-          prenom: params.prenom ?? null,
-          nom: params.nom ?? null,
-          email: params.email ?? null,
-          amount_cents: parseAmount(params.montant),
-          date_depense: params.date_depense,
-          nature: params.nature,
-          unite_id: params.unite_id ?? null,
-          annee_fiscale: params.annee_fiscale,
-          notes: params.notes ?? null,
-          submitted_by_user_id: ctx.userId,
-        });
+        created = await declareAbandon(
+          actor,
+          {
+            attestation: params.attestation,
+            donateur: `${prenom} ${nom}`,
+            prenom,
+            nom,
+            email: params.email?.trim() || null,
+            amount_cents,
+            date_depense: params.date_depense,
+            nature: params.nature.trim(),
+            unite_id,
+            annee_fiscale: params.date_depense.slice(0, 4),
+            notes: params.notes?.trim() || null,
+            submitted_by_user_id: owner.userId,
+          },
+          ctx.clientMeta,
+        );
       } catch (err) {
-        if (err instanceof AbandonAttestationError) {
-          return { content: [{ type: 'text' as const, text: err.message }] };
-        }
+        if (err instanceof AbandonAttestationError) return text(err.message);
         throw err;
       }
-      return {
-        content: [
+
+      for (const f of justifs) {
+        try {
+          await attachJustificatif(
+            { groupId: ctx.groupId },
+            { entity_type: 'abandon', entity_id: created.id, ...f },
+          );
+        } catch (err) {
+          logError('abandons', 'Attache fichier échouée', err);
+        }
+      }
+
+      await notifierAbandonCree({ groupId: ctx.groupId, email: actor.email }, created);
+
+      return text(
+        JSON.stringify(
           {
-            type: 'text' as const,
-            text: JSON.stringify(
-              { ...created, montant: formatAmount(created.amount_cents) },
-              null,
-              2,
-            ),
+            ...created,
+            montant: formatAmount(created.amount_cents),
+            proprietaire: owner.email
+              ? `compte de ${owner.email}`
+              : 'toi (aucun compte du groupe ne porte cet email)',
           },
-        ],
-      };
+          null,
+          2,
+        ),
+      );
     },
   );
 
@@ -138,7 +203,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
         },
         params.id,
         params.target_status,
-        opts,
+        { ...opts, clientMeta: ctx.clientMeta },
       );
 
       return {
@@ -209,7 +274,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           unite_id: unite_id !== undefined ? unite_id : existing.unite_id,
           annee_fiscale: date_depense !== undefined ? date.slice(0, 4) : existing.annee_fiscale,
           notes: notes !== undefined ? notes : existing.notes,
-        }, { attestation });
+        }, { attestation, clientMeta: ctx.clientMeta });
         if (!updated) return text(`Abandon ${id} a changé de statut entre-temps, rien modifié.`);
         if (Object.values(meta).some((v) => v !== undefined)) {
           updated = await updateAbandon(abandonCtx, id, meta);
