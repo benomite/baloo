@@ -6,15 +6,19 @@ import { resolveAppUrl } from '../app-url';
 import { getCurrentContext } from '../context';
 import { resolveScopedUnite } from '../scope';
 import {
-  createAbandon as createAbandonService,
   canEditAbandon,
-  editAbandon,
   getAbandon,
   updateAbandon as updateAbandonService,
   type AbandonStatus,
   type EditAbandonInput,
 } from '../services/abandons';
 import { applyAbandonTransition } from '../services/abandon-transition';
+import {
+  AbandonAttestationError,
+  declareAbandon,
+  reviseAbandon,
+} from '../services/abandon-signing';
+import { captureClientMeta } from './remboursements/_helpers';
 import { JustificatifValidationError } from '../services/justificatifs';
 import {
   attachTeleversement,
@@ -82,11 +86,12 @@ function readAbandonFields(
   };
 }
 
-// Feuille + justifs optionnels (rattrapage d'historique : on saisit pour ne
-// pas perdre l'info, on attache apres). Les fichiers sont deja televerses
-// par le navigateur (ticket #28) : on resout leurs references
-// (proprietaire / taille / mime) avant toute ecriture en BDD.
-type AbandonFiles = { feuille: Televersement | null; justifs: Televersement[] };
+// Justifs optionnels (rattrapage d'historique : on saisit pour ne pas perdre
+// l'info, on attache apres). La feuille, elle, est generee et signee par
+// Baloo (ticket #77) : plus rien a telecharger ni a scanner. Les fichiers
+// sont deja televerses par le navigateur (ticket #28) : on resout leurs
+// references (proprietaire / taille / mime) avant toute ecriture en BDD.
+type AbandonFiles = { justifs: Televersement[] };
 
 async function readAbandonFiles(
   owner: TeleversementOwner,
@@ -94,15 +99,19 @@ async function readAbandonFiles(
   errorPath: string,
 ): Promise<AbandonFiles> {
   try {
-    const [feuille = null] = await resolveTeleversementsFromForm(owner, formData, 'feuille');
     const justifs = await resolveTeleversementsFromForm(owner, formData, 'justifs');
-    return { feuille, justifs };
+    return { justifs };
   } catch (err) {
     if (err instanceof JustificatifValidationError) {
       redirect(`${errorPath}?error=` + encodeURIComponent(err.message));
     }
     throw err;
   }
+}
+
+// Case « J'atteste sur l'honneur… » du formulaire : c'est l'acte de signature.
+function readAttestation(formData: FormData): boolean {
+  return formData.get('attestation') === 'on';
 }
 
 async function attachAbandonFiles(
@@ -113,9 +122,6 @@ async function attachAbandonFiles(
   // Si l'attache echoue on log mais on ne bloque pas — la demande est
   // enregistree, on pourra rajouter la piece depuis l'edition.
   try {
-    if (files.feuille) {
-      await attachTeleversement(owner, files.feuille, { entity_type: 'abandon_feuille', entity_id: abandonId });
-    }
     for (const j of files.justifs) {
       await attachTeleversement(owner, j, { entity_type: 'abandon', entity_id: abandonId });
     }
@@ -128,7 +134,8 @@ async function attachAbandonFiles(
 // L'identite du donateur est lue dans le formData (champs prenom/nom/email),
 // prepopulee cote serveur avec le user connecte mais modifiable dans le form.
 // Roles autorises : tous ceux qui peuvent soumettre (cf. SUBMIT_ROLES, dont
-// `membre`). Les fichiers (feuille + justifs) sont optionnels — le cas admin
+// `membre`). La feuille est generee depuis la saisie et signee par le
+// donateur (attestation cochee) ; les justifs sont optionnels — le cas admin
 // (rattrapage d'historique) n'a pas toujours les docs.
 export async function createAbandon(formData: FormData): Promise<void> {
   const ctx = await getCurrentContext();
@@ -136,18 +143,24 @@ export async function createAbandon(formData: FormData): Promise<void> {
 
   const errorPath = '/abandons/nouveau';
   const fields = readAbandonFields(formData, errorPath, ctx.scopeUniteIds);
-  const { feuille, justifs } = await readAbandonFiles(ctx, formData, errorPath);
+  const attestation = readAttestation(formData);
+  if (!attestation) {
+    redirect(`${errorPath}?error=` + encodeURIComponent(new AbandonAttestationError().message));
+  }
+  const { justifs } = await readAbandonFiles(ctx, formData, errorPath);
 
   let created;
   try {
-    created = await createAbandonService(
-      { groupId: ctx.groupId },
+    created = await declareAbandon(
+      { groupId: ctx.groupId, userId: ctx.userId, email: ctx.email, name: ctx.name },
       {
         ...fields,
+        attestation,
         // Le user connecte a soumis la demande (meme si le donateur designe
         // est une autre personne — cas admin saisie pour autrui).
         submitted_by_user_id: ctx.userId,
       },
+      await captureClientMeta(),
     );
   } catch (err) {
     redirect(
@@ -156,7 +169,7 @@ export async function createAbandon(formData: FormData): Promise<void> {
     );
   }
 
-  await attachAbandonFiles(ctx, created.id, { feuille, justifs });
+  await attachAbandonFiles(ctx, created.id, { justifs });
 
   await notifierAbandonCree(ctx, created, await deriveAppUrl());
 
@@ -187,9 +200,20 @@ export async function updateAbandon(id: string, formData: FormData): Promise<voi
   }
 
   const fields = readAbandonFields(formData, errorPath, ctx.scopeUniteIds);
+  const attestation = readAttestation(formData);
+  if (!attestation) {
+    redirect(`${errorPath}?error=` + encodeURIComponent(new AbandonAttestationError().message));
+  }
   const files = await readAbandonFiles(ctx, formData, errorPath);
 
-  const updated = await editAbandon({ groupId: ctx.groupId }, id, fields);
+  // Le contenu signe change : signatures precedentes perimees, le donateur
+  // re-signe et la feuille est regeneree.
+  const updated = await reviseAbandon(
+    { groupId: ctx.groupId, userId: ctx.userId, email: ctx.email, name: ctx.name },
+    id,
+    fields,
+    { attestation, clientMeta: await captureClientMeta() },
+  );
   if (!updated) {
     redirect(
       `/abandons/${id}?error=` +
@@ -213,10 +237,14 @@ async function transitionAbandon(
   const ctx = await getCurrentContext();
 
   const result = await applyAbandonTransition(
-    { groupId: ctx.groupId, role: ctx.role, userId: ctx.userId },
+    { groupId: ctx.groupId, role: ctx.role, userId: ctx.userId, email: ctx.email, name: ctx.name },
     id,
     newStatus,
-    { motif: opts.motif, sentToNationalAt: opts.sentToNationalAt },
+    {
+      motif: opts.motif,
+      sentToNationalAt: opts.sentToNationalAt,
+      clientMeta: await captureClientMeta(),
+    },
   );
 
   if (!result.ok) {

@@ -34,6 +34,9 @@ vi.mock('@/lib/email/transport', () => ({
 vi.mock('@/lib/pdf/feuille-remboursement', () => ({
   renderFeuilleRemboursementPdf: async () => Buffer.from('%PDF-1.4 feuille'),
 }));
+vi.mock('@/lib/pdf/feuille-abandon', () => ({
+  renderFeuilleAbandonPdf: async () => Buffer.from('%PDF-1.4 feuille abandon'),
+}));
 
 const TRESO = { userId: 'u-treso', role: 'tresorier' };
 const MEMBRE = { userId: 'u-marie', role: 'membre' };
@@ -210,6 +213,7 @@ describe('#78 — refus via le MCP : motif obligatoire', () => {
     const tools = captureTools(registerAbandonTools, { ...TRESO, clientMeta: META });
     const created = parseToolResult(
       await tools.create_abandon.handler({
+        attestation: true,
         prenom: 'Marie',
         nom: 'Martin',
         email: 'marie@x.fr',
@@ -231,20 +235,25 @@ describe('#78 — refus via le MCP : motif obligatoire', () => {
 describe('#78 — create_abandon (MCP) = formulaire de l’app', () => {
   beforeEach(seed);
 
-  it('appartient au membre, porte ses pièces, année fiscale de la date, admins prévenus', async () => {
+  async function declarerPourMarie() {
     const tools = captureTools(registerAbandonTools, { ...TRESO, clientMeta: META });
     const created = parseToolResult(
       await tools.create_abandon.handler({
+        attestation: true,
         prenom: 'Marie',
         nom: 'Martin',
         email: 'marie@x.fr',
         montant: '20',
         date_depense: '2025-12-30',
         nature: 'Intendance',
-        feuille: { filename: 'feuille.pdf', content_base64: PDF.content_base64 },
         justificatifs: [PDF],
       }),
     ) as { id: string; submitted_by_user_id: string; annee_fiscale: string; donateur: string };
+    return { tools, created };
+  }
+
+  it('appartient au membre, porte ses pièces, année fiscale de la date, admins prévenus', async () => {
+    const { created } = await declarerPourMarie();
 
     expect(created.submitted_by_user_id).toBe('u-marie');
     expect(created.annee_fiscale).toBe('2025');
@@ -261,10 +270,51 @@ describe('#78 — create_abandon (MCP) = formulaire de l’app', () => {
     expect(sent.map((m) => m.to).sort()).toEqual(['rg@x.fr', 'treso2@x.fr']);
   });
 
+  it('la feuille est signée par le donateur avec IP et user agent (ADR-023)', async () => {
+    const { created } = await declarerPourMarie();
+    const sig = await testDb
+      .prepare("SELECT * FROM signatures WHERE document_type = 'abandon' AND document_id = ?")
+      .all<Record<string, string>>(created.id);
+    expect(sig).toHaveLength(1);
+    expect(sig[0]).toMatchObject({
+      signer_role: 'demandeur',
+      signer_user_id: 'u-marie',
+      signer_email: 'marie@x.fr',
+      ip: META.ip,
+      user_agent: META.userAgent,
+    });
+  });
+
+  it('une validation via le MCP signe avec IP et user agent (ADR-023)', async () => {
+    const { tools, created } = await declarerPourMarie();
+    const r = await tools.transition_abandon.handler({ id: created.id, target_status: 'valide' });
+    expect(parseToolResult(r)).toEqual({ ok: true });
+    const sig = await testDb
+      .prepare("SELECT ip, user_agent FROM signatures WHERE document_id = ? AND signer_role = 'tresorier'")
+      .get<{ ip: string; user_agent: string }>(created.id);
+    expect(sig).toEqual({ ip: META.ip, user_agent: META.userAgent });
+  });
+
+  it('sans attestation, rien n’est créé', async () => {
+    const tools = captureTools(registerAbandonTools, { ...TRESO, clientMeta: META });
+    const r = await tools.create_abandon.handler({
+      attestation: false,
+      prenom: 'Marie',
+      nom: 'Martin',
+      montant: '20',
+      date_depense: '2026-11-02',
+      nature: 'Intendance',
+    });
+    expect(parseToolResult(r)).toMatch(/attestation/);
+    const n = await testDb.prepare('SELECT COUNT(*) AS n FROM abandons_frais').get<{ n: number }>();
+    expect(n?.n).toBe(0);
+  });
+
   it('un membre qui déclare pour lui-même en est le propriétaire', async () => {
     const tools = captureTools(registerAbandonTools, { ...MEMBRE, clientMeta: META });
     const created = parseToolResult(
       await tools.create_abandon.handler({
+        attestation: true,
         prenom: 'Marie',
         nom: 'Martin',
         montant: '5',

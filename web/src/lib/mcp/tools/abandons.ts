@@ -3,14 +3,19 @@ import { z } from 'zod';
 import type { McpContext } from '../auth';
 import {
   listAbandons,
-  createAbandon,
   updateAbandon,
   getAbandon,
-  editAbandon,
   canEditAbandon,
 } from '@/lib/services/abandons';
 import { formatAmount, parseAmount } from '@/lib/format';
 import { applyAbandonTransition } from '@/lib/services/abandon-transition';
+import {
+  AbandonAttestationError,
+  declareAbandon,
+  reviseAbandon,
+  type AbandonActor,
+} from '@/lib/services/abandon-signing';
+import { ATTESTATION_RENONCIATION } from '@/lib/abandon-attestation';
 import { currentTimestamp } from '@/lib/ids';
 import { resolveDemandeOwner } from '@/lib/services/remboursement-demande';
 import { notifierAbandonCree } from '@/lib/services/abandon-notification';
@@ -22,8 +27,14 @@ import { SUBMIT_ROLES } from '@/lib/auth/access';
 
 const ABANDON_STATUS = z.enum(['a_traiter', 'valide', 'envoye_national', 'refuse']);
 
+const ATTESTATION_PARAM = z
+  .boolean()
+  .describe(
+    `Signature électronique du donateur : true seulement s'il atteste lui-même sur l'honneur — « ${ATTESTATION_RENONCIATION} ». Ne jamais la cocher à sa place.`,
+  );
+
 const FICHIER = z.object({
-  filename: z.string().min(1).describe('Nom du fichier avec extension (ex: feuille.pdf)'),
+  filename: z.string().min(1).describe('Nom du fichier avec extension (ex: ticket.pdf)'),
   content_base64: z.string().min(1),
   mime_type: z.string().optional(),
 });
@@ -38,6 +49,20 @@ function toFichier(f: z.infer<typeof FICHIER>) {
 
 export function registerAbandonTools(server: McpServer, ctx: McpContext) {
   const abandonCtx = { groupId: ctx.groupId, scopeUniteIds: ctx.scopeUniteIds ?? null };
+
+  // Identité de l'acteur pour les signatures (McpContext n'expose ni email
+  // ni nom) — même résolution que transition_remboursement.
+  async function resolveActor(): Promise<AbandonActor> {
+    const row = await getDb()
+      .prepare('SELECT email, nom_affichage FROM users WHERE id = ?')
+      .get<{ email: string; nom_affichage: string | null }>(ctx.userId);
+    return {
+      groupId: ctx.groupId,
+      userId: ctx.userId,
+      email: row?.email ?? '',
+      name: row?.nom_affichage ?? null,
+    };
+  }
 
   server.tool(
     'list_abandons',
@@ -58,13 +83,15 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'create_abandon',
     [
-      "Enregistre un abandon de frais (don à l'asso ouvrant droit à reçu fiscal) comme le formulaire de l'app :",
-      "l'année fiscale suit la date, les trésoriers / RG sont prévenus.",
-      "La déclaration appartient au compte du groupe qui porte l'email du donateur (elle apparaît dans ses",
-      "« Mes demandes ») ; sans email ou sans compte, elle t'appartient.",
-      'Feuille et justificatifs facultatifs, en base64 (au-delà d’environ 4 Mo, dépose-les via l’app).',
+      "Déclare un abandon de frais (don à l'asso ouvrant droit à reçu fiscal), comme le formulaire de l'app :",
+      "la feuille d'abandon est générée depuis ces informations et signée électroniquement par le donateur",
+      "(attestation obligatoire) ; rien à télécharger ni à scanner. L'année fiscale suit la date, les",
+      'trésoriers / RG sont prévenus. La déclaration appartient au compte du groupe qui porte l’email du',
+      "donateur (elle apparaît dans ses « Mes demandes ») ; sans email ou sans compte, elle t'appartient.",
+      'Justificatifs facultatifs, en base64 (au-delà d’environ 4 Mo, dépose-les via l’app).',
     ].join(' '),
     {
+      attestation: ATTESTATION_PARAM,
       prenom: z.string().min(1).describe('Prénom du donateur'),
       nom: z.string().min(1).describe('Nom du donateur'),
       email: z.string().email().optional().describe('Email du donateur'),
@@ -73,22 +100,21 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
       nature: z.string().min(1).describe('Nature de la dépense'),
       unite_id: z.string().optional(),
       notes: z.string().optional(),
-      feuille: FICHIER.optional().describe("Feuille d'abandon signée"),
       justificatifs: z.array(FICHIER).optional().describe('Justificatifs de la dépense'),
     },
     async (params) => {
       const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
       if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) return text('Action non autorisée pour ton rôle.');
+      if (params.attestation !== true) return text(new AbandonAttestationError().message);
 
       let amount_cents: number;
       let unite_id: string | null;
-      const feuille = params.feuille ? toFichier(params.feuille) : null;
       const justifs = (params.justificatifs ?? []).map(toFichier);
       try {
         amount_cents = parseAmount(params.montant);
         unite_id = resolveScopedUnite(ctx.scopeUniteIds ?? [], params.unite_id ?? null);
         // Fichiers vérifiés avant tout INSERT : pas de déclaration orpheline.
-        for (const f of feuille ? [feuille, ...justifs] : justifs) {
+        for (const f of justifs) {
           validateJustifAttachment({ filename: f.filename, size: f.content.length, mime_type: f.mime_type });
         }
       } catch (err) {
@@ -98,37 +124,44 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
       const prenom = params.prenom.trim();
       const nom = params.nom.trim();
       const owner = await resolveDemandeOwner(ctx, params.email ?? null);
-      const created = await createAbandon(abandonCtx, {
-        donateur: `${prenom} ${nom}`,
-        prenom,
-        nom,
-        email: params.email?.trim() || null,
-        amount_cents,
-        date_depense: params.date_depense,
-        nature: params.nature.trim(),
-        unite_id,
-        annee_fiscale: params.date_depense.slice(0, 4),
-        notes: params.notes?.trim() || null,
-        submitted_by_user_id: owner.userId,
-      });
+      const actor = await resolveActor();
+      let created;
+      try {
+        created = await declareAbandon(
+          actor,
+          {
+            attestation: params.attestation,
+            donateur: `${prenom} ${nom}`,
+            prenom,
+            nom,
+            email: params.email?.trim() || null,
+            amount_cents,
+            date_depense: params.date_depense,
+            nature: params.nature.trim(),
+            unite_id,
+            annee_fiscale: params.date_depense.slice(0, 4),
+            notes: params.notes?.trim() || null,
+            submitted_by_user_id: owner.userId,
+          },
+          ctx.clientMeta,
+        );
+      } catch (err) {
+        if (err instanceof AbandonAttestationError) return text(err.message);
+        throw err;
+      }
 
-      const jusCtx = { groupId: ctx.groupId };
-      const pieces = [
-        ...(feuille ? [{ entity_type: 'abandon_feuille', f: feuille }] : []),
-        ...justifs.map((f) => ({ entity_type: 'abandon', f })),
-      ];
-      for (const { entity_type, f } of pieces) {
+      for (const f of justifs) {
         try {
-          await attachJustificatif(jusCtx, { entity_type, entity_id: created.id, ...f });
+          await attachJustificatif(
+            { groupId: ctx.groupId },
+            { entity_type: 'abandon', entity_id: created.id, ...f },
+          );
         } catch (err) {
           logError('abandons', 'Attache fichier échouée', err);
         }
       }
 
-      const acteur = await getDb()
-        .prepare('SELECT email FROM users WHERE id = ?')
-        .get<{ email: string }>(ctx.userId);
-      await notifierAbandonCree({ groupId: ctx.groupId, email: acteur?.email ?? '' }, created);
+      await notifierAbandonCree({ groupId: ctx.groupId, email: actor.email }, created);
 
       return text(
         JSON.stringify(
@@ -148,7 +181,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'transition_abandon',
-    'Change le statut d’un abandon de frais en appliquant les règles de workflow. Statuts possibles : valide, envoye_national, refuse. Pour changer le statut, utilisez ce tool plutôt que `update_abandon`.',
+    'Change le statut d’un abandon de frais en appliquant les règles de workflow. Statuts possibles : valide, envoye_national, refuse. La validation (valide) signe électroniquement la feuille au nom du trésorier / RG et la régénère, comme dans l’app. Pour changer le statut, utilisez ce tool plutôt que `update_abandon`.',
     {
       id: z.string().describe("ID de l'abandon (ex: ABF-2026-001)"),
       target_status: z.enum(['valide', 'envoye_national', 'refuse'] as const).describe('Statut cible'),
@@ -159,11 +192,18 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
       if (params.target_status === 'refuse') opts.motif = params.motif;
       if (params.target_status === 'envoye_national') opts.sentToNationalAt = currentTimestamp();
 
+      const actor = await resolveActor();
       const result = await applyAbandonTransition(
-        { groupId: ctx.groupId, role: ctx.role, userId: ctx.userId },
+        {
+          groupId: ctx.groupId,
+          role: ctx.role,
+          userId: ctx.userId,
+          email: actor.email,
+          name: actor.name,
+        },
         params.id,
         params.target_status,
-        opts,
+        { ...opts, clientMeta: ctx.clientMeta },
       );
 
       return {
@@ -174,7 +214,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_abandon',
-    'Met à jour un abandon de frais. Champs métier (donateur, montant, date, nature, unité) : modifiables uniquement tant que la demande est `a_traiter`, par le demandeur ou un trésorier/RG — l’année fiscale suit la date. Notes et métadonnées (CERFA émis, envoi national, motif refus) : à tout moment. Pour changer le statut, utilisez `transition_abandon`. Pas d’ajout de pièce via MCP (upload UI uniquement).',
+    'Met à jour un abandon de frais. Champs métier (donateur, montant, date, nature, unité) : modifiables uniquement tant que la demande est `a_traiter`, par le demandeur ou un trésorier/RG — l’année fiscale suit la date ; les signatures précédentes deviennent périmées et le donateur re-signe (attestation requise), comme dans l’app. Notes et métadonnées (CERFA émis, envoi national, motif refus) : à tout moment. Pour changer le statut, utilisez `transition_abandon`. Pas d’ajout de pièce via MCP (upload UI uniquement).',
     {
       id: z.string().describe("ID de l'abandon (ex: ABF-2026-001)"),
       // status RETIRÉ — utiliser transition_abandon
@@ -190,11 +230,15 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
       cerfa_emis_at: z.string().nullable().optional(),
       sent_to_national_at: z.string().nullable().optional(),
       motif_refus: z.string().nullable().optional(),
+      attestation: ATTESTATION_PARAM.optional().describe(
+        `Requis (true) pour modifier un champ métier : la feuille est régénérée et re-signée par le donateur, qui doit attester lui-même — « ${ATTESTATION_RENONCIATION} ».`,
+      ),
     },
     async (params) => {
-      const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
-      const { id, prenom, nom, email, montant, date_depense, nature, unite_id, notes, ...meta } =
-        params;
+      const text =(t: string) => ({ content: [{ type: 'text' as const, text: t }] });
+      const {
+        id, prenom, nom, email, montant, date_depense, nature, unite_id, notes, attestation, ...meta
+      } = params;
 
       const touchesFields = [prenom, nom, email, montant, date_depense, nature, unite_id].some(
         (v) => v !== undefined,
@@ -215,7 +259,8 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
         const newPrenom = prenom ?? existing.prenom;
         const newNom = nom ?? existing.nom;
         const date = date_depense ?? existing.date_depense;
-        updated = await editAbandon(abandonCtx, id, {
+        if (attestation !== true) return text(new AbandonAttestationError().message);
+        updated = await reviseAbandon(await resolveActor(), id, {
           donateur:
             prenom !== undefined || nom !== undefined
               ? [newPrenom, newNom].filter(Boolean).join(' ')
@@ -229,7 +274,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           unite_id: unite_id !== undefined ? unite_id : existing.unite_id,
           annee_fiscale: date_depense !== undefined ? date.slice(0, 4) : existing.annee_fiscale,
           notes: notes !== undefined ? notes : existing.notes,
-        });
+        }, { attestation, clientMeta: ctx.clientMeta });
         if (!updated) return text(`Abandon ${id} a changé de statut entre-temps, rien modifié.`);
         if (Object.values(meta).some((v) => v !== undefined)) {
           updated = await updateAbandon(abandonCtx, id, meta);
