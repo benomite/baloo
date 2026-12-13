@@ -4,12 +4,15 @@ import {
   AlertCircle,
   CheckCircle2,
   Circle,
-  FileSpreadsheet,
+  FileText,
   Mail,
   Paperclip,
   Send,
+  ShieldAlert,
   XCircle,
 } from 'lucide-react';
+import { listSignatures, verifyChain, type Signature } from '@/lib/services/signatures';
+import { ABANDON_DOCUMENT_TYPE } from '@/lib/services/abandon-signing';
 import { PageHeader } from '@/components/layout/page-header';
 import { AbandonStatusBadge } from '@/components/shared/status-badge';
 import { Amount } from '@/components/shared/amount';
@@ -68,10 +71,12 @@ export default async function AbandonDetailPage({
   if (!isAdmin && !isOwner) notFound();
   const canEdit = canEditAbandon(a.status, { isAdmin, isOwner });
 
-  const [feuilles, justifs, groupe] = await Promise.all([
+  const [feuilles, justifs, groupe, signatures, chain] = await Promise.all([
     listJustificatifs('abandon_feuille', id),
     listJustificatifs('abandon', id),
     getGroupe({ groupId: ctx.groupId }),
+    listSignatures(ABANDON_DOCUMENT_TYPE, id),
+    verifyChain(ABANDON_DOCUMENT_TYPE, id),
   ]);
 
   const currentIdx = stepIndex(a.status);
@@ -195,39 +200,31 @@ export default async function AbandonDetailPage({
 
         <aside className="lg:sticky lg:top-6 space-y-4">
           <Section
-            title={`Feuille d'abandon (${feuilles.length})`}
+            title="Feuille d'abandon"
             subtitle={
-              feuilles.length === 0
-                ? 'À envoyer au national signée.'
-                : 'Document à transmettre au national.'
+              feuilles.length > 1
+                ? `${feuilles.length} versions — la dernière est à transmettre au national.`
+                : 'Générée et signée dans Baloo — à transmettre au national.'
             }
           >
             {feuilles.length === 0 ? (
               <p className="text-[12.5px] text-fg-muted italic">
-                Aucune feuille attachée.
+                Aucune feuille générée.
               </p>
             ) : (
-              <ul className="space-y-1">
-                {feuilles.map((f) => (
-                  <li key={f.id}>
-                    <a
-                      href={justifUrl(f.file_path)}
-                      target="_blank"
-                      rel="noopener"
-                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] text-fg hover:bg-brand-50 hover:text-brand transition-colors"
-                    >
-                      <FileSpreadsheet
-                        size={13}
-                        className="shrink-0 text-fg-subtle"
-                        strokeWidth={1.75}
-                      />
-                      <span className="truncate">{f.original_filename}</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
+              <a
+                href={justifUrl(feuilles[0].file_path)}
+                target="_blank"
+                rel="noopener"
+                className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] text-fg hover:bg-brand-50 hover:text-brand transition-colors"
+              >
+                <FileText size={13} className="shrink-0 text-fg-subtle" strokeWidth={1.75} />
+                <span className="truncate">{feuilles[0].original_filename}</span>
+              </a>
             )}
           </Section>
+
+          <SignaturesCard signatures={signatures} chainOk={chain.ok} />
 
           <Section title={`Justificatifs (${justifs.length})`}>
             {justifs.length === 0 ? (
@@ -257,6 +254,75 @@ export default async function AbandonDetailPage({
         </aside>
       </div>
     </div>
+  );
+}
+
+const SIGNER_LABEL: Record<string, string> = {
+  demandeur: 'Donateur',
+  tresorier: 'Trésorier',
+  RG: 'RG',
+  cotresorier: 'Cotrésorier',
+};
+
+// Signatures électroniques de la feuille (ADR-023, ticket #77) : donateur à
+// la déclaration, trésorier / RG à la validation.
+function SignaturesCard({ signatures, chainOk }: { signatures: Signature[]; chainOk: boolean }) {
+  return (
+    <Section
+      title={`Signatures (${signatures.length})`}
+      subtitle={
+        signatures.length > 0
+          ? chainOk
+            ? 'Chaîne intègre.'
+            : 'Chaîne brisée — vérifier les hashes.'
+          : undefined
+      }
+      action={
+        signatures.length > 0 ? (
+          <span
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium border',
+              chainOk
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/40 dark:bg-emerald-950/30 dark:text-emerald-200'
+                : 'border-red-200 bg-red-50 text-red-900 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-200',
+            )}
+          >
+            {chainOk ? (
+              <CheckCircle2 size={11} strokeWidth={2.25} />
+            ) : (
+              <ShieldAlert size={11} strokeWidth={2.25} />
+            )}
+            {chainOk ? 'OK' : 'KO'}
+          </span>
+        ) : undefined
+      }
+    >
+      {signatures.length === 0 ? (
+        <p className="text-[12.5px] text-fg-muted italic">Aucune signature.</p>
+      ) : (
+        <ul className="space-y-2">
+          {signatures.map((s) => (
+            <li key={s.id} className="rounded-md border border-border-soft bg-bg-sunken/30 px-2.5 py-2">
+              <div className="text-[13px] font-medium text-fg">
+                {SIGNER_LABEL[s.signer_role] ?? s.signer_role}
+              </div>
+              <div className="mt-0.5 text-[12px] text-fg-muted">{s.signer_name ?? s.signer_email}</div>
+              <div className="text-[11px] text-fg-subtle tabular-nums">
+                {s.server_timestamp.replace('T', ' ').replace('Z', ' UTC')}
+                {s.ip && ` · IP ${s.ip}`}
+              </div>
+              <details className="mt-1 text-[10px] text-fg-subtle">
+                <summary className="cursor-pointer hover:text-fg-muted transition-colors">
+                  hashes
+                </summary>
+                <div className="font-mono break-all mt-1">data : {s.data_hash}</div>
+                <div className="font-mono break-all">chain : {s.chain_hash}</div>
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
   );
 }
 

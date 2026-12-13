@@ -1,6 +1,7 @@
 'use client';
 
-import { Download, FileText, Info } from 'lucide-react';
+import { FileText, Info } from 'lucide-react';
+import { ATTESTATION_RENONCIATION } from '@/lib/abandon-attestation';
 import { Alert } from '@/components/ui/alert';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -8,7 +9,6 @@ import { Field } from '@/components/shared/field';
 import { Section } from '@/components/shared/section';
 import { NativeSelect } from '@/components/ui/native-select';
 import { FileMultiUploader } from '@/components/ui/file-multi-uploader';
-import { FileDrop } from '@/components/ui/file-drop';
 import { PendingButton } from '@/components/shared/pending-button';
 
 interface UniteOption {
@@ -47,7 +47,6 @@ interface Props {
     unite_id: string | null;
     notes: string | null;
   };
-  existingFeuillesCount?: number;
   existingJustifsCount?: number;
   pendingLabel?: string;
 }
@@ -62,7 +61,6 @@ export function AbandonForm({
   showSgdfInfo = false,
   submitLabel = 'Enregistrer le don',
   initial,
-  existingFeuillesCount = 0,
   existingJustifsCount = 0,
   pendingLabel = 'Création…',
 }: Props) {
@@ -71,28 +69,20 @@ export function AbandonForm({
       {showSgdfInfo && (
         <Alert variant="info" icon={Info} className="mb-6">
           <div className="space-y-2">
-            <p className="font-medium">Avant de remplir, télécharge le formulaire SGDF :</p>
-            <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-              <a
-                href="/docs/formulaire_abandon.xlsx"
-                className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand hover:underline underline-offset-2"
-              >
-                <Download size={13} strokeWidth={2} />
-                Formulaire à compléter (xlsx)
-              </a>
-              <a
-                href="/docs/fiche_abandon.pdf"
-                target="_blank"
-                rel="noopener"
-                className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand hover:underline underline-offset-2"
-              >
-                <FileText size={13} strokeWidth={2} />
-                Notice explicative SGDF
-              </a>
-            </div>
             <p className="text-[12.5px] leading-relaxed">
-              Remplis-le, signe-le, puis dépose-le ici (xlsx ou PDF scanné) avec tes justificatifs.
+              Rien à télécharger ni à scanner : Baloo génère la feuille d&apos;abandon depuis ta
+              saisie, et tu la signes électroniquement en cochant l&apos;attestation en bas de page.
+              Le trésorier la signe à son tour en la validant.
             </p>
+            <a
+              href="/docs/fiche_abandon.pdf"
+              target="_blank"
+              rel="noopener"
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand hover:underline underline-offset-2"
+            >
+              <FileText size={13} strokeWidth={2} />
+              Notice explicative SGDF
+            </a>
           </div>
         </Alert>
       )}
@@ -195,27 +185,6 @@ export function AbandonForm({
         })()}
       </Section>
 
-      <Section
-        title="Feuille d'abandon signée"
-        subtitle="Le formulaire SGDF rempli et signé (xlsx ou PDF). Document officiel envoyé au national pour émettre le CERFA."
-      >
-        {existingFeuillesCount > 0 && (
-          <p className="text-[12.5px] text-fg-muted">
-            {existingFeuillesCount === 1
-              ? 'Une feuille est déjà attachée'
-              : `${existingFeuillesCount} feuilles sont déjà attachées`}{' '}
-            — un nouveau fichier s&apos;ajoute sans la remplacer.
-          </p>
-        )}
-        <Field label="Fichier">
-          <FileDrop
-            name="feuille"
-            accept="application/pdf,image/*,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-            hint="PDF, photo ou xlsx"
-          />
-        </Field>
-      </Section>
-
       <Section title="Justificatifs" subtitle="Tickets, factures, copie carte grise, etc. — optionnels.">
         {existingJustifsCount > 0 && (
           <p className="text-[12.5px] text-fg-muted">
@@ -241,6 +210,21 @@ export function AbandonForm({
           placeholder="Ex. importé d'Airtable, signé RG le 26/01/2026..."
         />
       </Section>
+
+      <div className="rounded-lg border border-border bg-bg-sunken/60 px-4 py-3">
+        <label className="flex items-start gap-2.5 cursor-pointer">
+          <input
+            type="checkbox"
+            name="attestation"
+            required
+            className="mt-0.5 h-4 w-4 rounded border-border-strong text-brand focus-visible:ring-2 focus-visible:ring-brand/30"
+          />
+          <span className="text-[13px] text-fg-muted leading-relaxed">
+            {ATTESTATION_RENONCIATION} Cocher cette case vaut signature électronique de la
+            feuille d&apos;abandon.
+          </span>
+        </label>
+      </div>
 
       <div className="flex justify-end pt-2">
         <PendingButton size="lg" pendingLabel={pendingLabel}>

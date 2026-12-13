@@ -84,15 +84,15 @@ export default async function AidePage() {
             subtitle="Quand tu renonces au remboursement et préfères un reçu fiscal."
           >
             <Steps>
-              <Step icon={FileText} title="Télécharge le formulaire SGDF">
-                Disponible directement dans le formulaire de saisie. C&apos;est un xlsx à
-                compléter et signer (à la main ou électroniquement).
-              </Step>
               <Step icon={Gift} title="Remplis ta demande sur Baloo">
                 Va sur{' '}
                 <CodeLink href="/abandons/nouveau">/abandons/nouveau</CodeLink>. Tu
-                renseignes la nature, le montant total, la date. Tu joins le PDF signé et les
-                justificatifs.
+                renseignes la nature, le montant total, la date, et tu joins tes justificatifs.
+              </Step>
+              <Step icon={FileText} title="Baloo génère la feuille, tu la signes en ligne">
+                Rien à télécharger, imprimer ni scanner : la feuille d&apos;abandon est générée
+                depuis ta saisie, et tu la signes électroniquement en cochant l&apos;attestation
+                sur l&apos;honneur. Le trésorier la signe à son tour en la validant.
               </Step>
               <Step icon={CheckCircle2} title="Le trésorier valide et envoie au national">
                 Ta demande passe par : <em>À traiter</em> → <em>Validé</em> →{' '}

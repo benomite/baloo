@@ -996,9 +996,11 @@ Le flag `cerfa_emis` (booléen + `cerfa_emis_at`) reste **séparé** du status. 
 **Garde de transitions** : module pur `isAllowedAbandonTransition(from, to)` testable sans BDD. Self-transitions interdites, statuts terminaux verrouillés.
 
 **Modèles SGDF** servis statiquement depuis `web/public/docs/` :
-- `formulaire_abandon.xlsx` (formulaire à compléter)
+- `formulaire_abandon.xlsx` (formulaire à compléter) — plus proposé depuis le ticket #77, voir ci-dessous.
 - `fiche_abandon.pdf` (notice explicative SGDF)
 - Lien dans le form `/moi/abandons/nouveau`.
+
+**Feuille générée et signée (ticket #77, 2026-12-13)** : comme un remboursement (ADR-022 / ADR-023), la feuille d'abandon est générée depuis la saisie (`lib/pdf/feuille-abandon.ts`, `entity_type='abandon_feuille'`) et signée dans la table `signatures` (`document_type='abandon'`) : le donateur à la déclaration (attestation sur l'honneur obligatoire), le trésorier ou le RG à la transition `valide`. Une modification d'une déclaration `a_traiter` périme les signatures et fait re-signer le donateur. Règles communes à l'UI et au MCP dans `lib/services/abandon-signing.ts`.
 
 **Liens** :
 - [ADR-022](#adr-022--refonte-du-modèle-remboursement--multi-lignes--5-statuts--feuille-pdf-générée) — pattern workflow + transitions sur rembs.
