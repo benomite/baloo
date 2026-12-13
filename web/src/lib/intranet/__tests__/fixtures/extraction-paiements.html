@@ -1,0 +1,23 @@
+<html><body>
+<form method="post" action="./ExtractionPaiements.aspx" id="aspnetForm">
+  <input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="VS-ABC" />
+  <input type="hidden" name="__VIEWSTATEGENERATOR" id="__VIEWSTATEGENERATOR" value="GEN123" />
+  <input type="hidden" name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="EV-XYZ" />
+  <input type="hidden" name="__EVENTTARGET" value="" />
+  <select name="ctl00$ddlPeriode">
+    <option value="2025-2026">2025-2026</option>
+    <option value="2026-2027" selected="selected">2026-2027</option>
+  </select>
+  <select name="ctl00$ddlType">
+    <option value="tous">Tous</option>
+    <option value="cb">CB</option>
+  </select>
+  <input type="checkbox" name="ctl00$chkInclureAnnules" />
+  <input type="submit" name="ctl00$btnRechercher" value="Rechercher" />
+  <input type="submit" name="ctl00$btnExportCsv" value="Exporter" />
+  <table>
+    <tr><th>Famille</th><th>Montant</th><th>Contact</th></tr>
+    <tr><td>DUPONT Jean</td><td>42,50</td><td>dupont@exemple.fr</td></tr>
+  </table>
+</form>
+</body></html>
