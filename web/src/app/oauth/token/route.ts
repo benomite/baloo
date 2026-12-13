@@ -1,6 +1,11 @@
 import { ensureBusinessSchema } from '@/lib/db/business-schema';
 import { consumeAuthorizationCode, AuthorizationCodeError } from '@/lib/services/oauth-codes';
-import { issueAccessToken } from '@/lib/services/oauth-access-tokens';
+import {
+  issueTokenPair,
+  rotateRefreshToken,
+  RefreshTokenError,
+  type IssuedTokenPair,
+} from '@/lib/services/oauth-refresh-tokens';
 import { logError } from '@/lib/log';
 
 export async function POST(request: Request) {
@@ -11,7 +16,7 @@ export async function POST(request: Request) {
   try {
     const parsed_form = new URLSearchParams(text_raw);
     for (const [k, v] of parsed_form.entries()) {
-      if (k === 'code' || k === 'code_verifier') {
+      if (k === 'code' || k === 'code_verifier' || k === 'refresh_token') {
         form_log[k] = v.slice(0, 8) + '...(len=' + v.length + ')';
       } else {
         form_log[k] = v;
@@ -39,8 +44,31 @@ export async function POST(request: Request) {
   const client_id = form.get('client_id');
   const code_verifier = form.get('code_verifier');
 
+  if (grant_type === 'refresh_token') {
+    const refresh_token = form.get('refresh_token');
+    if (!refresh_token || !client_id) {
+      return errorResponse('invalid_request', 'Paramètres manquants.', 400);
+    }
+    try {
+      const rotated = await rotateRefreshToken({ refresh_token, client_id });
+      return tokenResponse(rotated, rotated.scope);
+    } catch (err) {
+      if (err instanceof RefreshTokenError) {
+        logError('oauth/token', 'refresh token rejected', err, {
+          client_id: client_id.slice(0, 12),
+        });
+        return errorResponse(err.reason, undefined, 400);
+      }
+      throw err;
+    }
+  }
+
   if (grant_type !== 'authorization_code') {
-    return errorResponse('unsupported_grant_type', 'Seul authorization_code est supporté.', 400);
+    return errorResponse(
+      'unsupported_grant_type',
+      'Seuls authorization_code et refresh_token sont supportés.',
+      400,
+    );
   }
   if (!code || !redirect_uri || !client_id || !code_verifier) {
     return errorResponse('invalid_request', 'Paramètres manquants.', 400);
@@ -53,21 +81,8 @@ export async function POST(request: Request) {
       redirect_uri,
       code_verifier,
     });
-    const issued = await issueAccessToken({ client_id, user_id, scope });
-    const expiresIn = Math.floor(
-      (new Date(issued.expires_at).getTime() - Date.now()) / 1000,
-    );
-    return Response.json(
-      {
-        access_token: issued.plain,
-        token_type: 'Bearer',
-        expires_in: expiresIn,
-        scope,
-      },
-      {
-        headers: { 'Cache-Control': 'no-store' },
-      },
-    );
+    const pair = await issueTokenPair({ client_id, user_id, scope });
+    return tokenResponse(pair, scope);
   } catch (err) {
     if (err instanceof AuthorizationCodeError) {
       logError('oauth/token', 'consumeAuthorizationCode rejected', err, {
@@ -78,6 +93,20 @@ export async function POST(request: Request) {
     }
     throw err;
   }
+}
+
+function tokenResponse(pair: IssuedTokenPair, scope: string): Response {
+  const expiresIn = Math.floor((new Date(pair.access.expires_at).getTime() - Date.now()) / 1000);
+  return Response.json(
+    {
+      access_token: pair.access.plain,
+      token_type: 'Bearer',
+      expires_in: expiresIn,
+      refresh_token: pair.refresh_token,
+      scope,
+    },
+    { headers: { 'Cache-Control': 'no-store' } },
+  );
 }
 
 function errorResponse(error: string, description: string | undefined, status: number): Response {
