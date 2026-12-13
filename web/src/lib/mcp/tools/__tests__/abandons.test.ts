@@ -60,18 +60,7 @@ describe('abandons tools (Vague 3 + parité MCP)', () => {
     expect(parsed[0].montant).toMatch(/42,50/);
   });
 
-  it('create_abandon parse montant', async () => {
-    const r = await tools.create_abandon.handler({
-      donateur: 'Jean Dupont',
-      montant: '42,50',
-      date_depense: '2026-05-10',
-      nature: 'Carburant',
-      annee_fiscale: '2025',
-    });
-    const parsed = parseToolResult(r) as { id: string; montant: string };
-    expect(parsed.id).toBe('ABF-2026-001');
-    expect(parsed.montant).toMatch(/42,50/);
-  });
+  // create_abandon : couvert sur BDD réelle par demandes-parite-app.test.ts (#78).
 
   it('update_abandon met à jour sans status', async () => {
     const r = await tools.update_abandon.handler({ id: 'ABF-2026-001', notes: 'ok' });

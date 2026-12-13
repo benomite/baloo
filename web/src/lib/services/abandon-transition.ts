@@ -13,7 +13,11 @@ export interface AbandonTransitionCtx {
 
 export type AbandonTransitionResult =
   | { ok: true }
-  | { ok: false; reason: 'wrong_role' | 'not_found' | 'wrong_source'; message: string };
+  | {
+      ok: false;
+      reason: 'wrong_role' | 'not_found' | 'wrong_source' | 'motif_required';
+      message: string;
+    };
 
 export interface AbandonTransitionOpts {
   motif?: string;
@@ -42,6 +46,12 @@ export async function applyAbandonTransition(
     };
   }
 
+  // Un refus dit toujours pourquoi (app comme MCP).
+  const motif = opts.motif?.trim() || undefined;
+  if (targetStatus === 'refuse' && !motif) {
+    return { ok: false, reason: 'motif_required', message: 'Motif de refus requis.' };
+  }
+
   // 2. Récupération de l'abandon
   const current = await getAbandon({ groupId: ctx.groupId }, id);
   if (!current) {
@@ -59,8 +69,8 @@ export async function applyAbandonTransition(
 
   // 4. Construction du patch selon le statut cible
   const patch: Parameters<typeof updateAbandon>[2] = { status: targetStatus };
-  if (targetStatus === 'refuse' && opts.motif !== undefined) {
-    patch.motif_refus = opts.motif;
+  if (targetStatus === 'refuse') {
+    patch.motif_refus = motif;
   }
   if (targetStatus === 'envoye_national' && opts.sentToNationalAt !== undefined) {
     patch.sent_to_national_at = opts.sentToNationalAt;
