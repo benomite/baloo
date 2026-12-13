@@ -3,6 +3,7 @@ import type { McpContext } from './auth';
 import { registerOverviewTools } from './tools/overview';
 import { registerQueFaireTools } from './tools/que-faire';
 import { registerEcrituresTools } from './tools/ecritures';
+import { registerEcrituresComptawebTools } from './tools/ecritures-comptaweb';
 import { registerRechercheTools } from './tools/recherche';
 import { registerReferenceTools } from './tools/reference';
 import { registerPersonneTools } from './tools/personnes';
@@ -28,6 +29,10 @@ import { registerCampsTools } from './tools/camps';
 import { registerRepartitionsTools } from './tools/repartitions';
 import { registerAnneeTools } from './tools/annee';
 
+// #70 : +2 tools brouillons bancaires ↔ Comptaweb (create_brouillon_ecriture,
+// push_brouillon_comptaweb). ADR-037 levé pour les écritures bancaires : aperçu
+// (dry_run) puis envoi réel sur confirmation explicite (jeton de l'aperçu).
+//
 // #61 : +3 tools caisse ↔ Comptaweb (list_mouvements_caisse_baloo_only,
 // push_mouvement_caisse_comptaweb, rapprocher_mouvement_caisse_comptaweb). La caisse suit le modèle des
 // écritures banque : brouillon → envoi CW → reconnu par sync_run.
@@ -76,6 +81,7 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
   // #74 — que_faire : « que dois-je faire maintenant ? » en un appel.
   registerQueFaireTools(server, ctx);
   registerEcrituresTools(server, ctx);
+  registerEcrituresComptawebTools(server, ctx);
   registerRechercheTools(server, ctx);
 
   // Vague 1 — Référentiels + Annuaire + Groupe (9 tools)

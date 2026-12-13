@@ -136,6 +136,9 @@ export interface ScanDraftsResult {
   // Lignes bancaires ignorées car déjà représentées par l'écriture d'un
   // remboursement créée avant sa remontée bancaire (fin d'exercice).
   anticipes?: number;
+  // Lignes bancaires rattachées à une écriture annoncée avant elles (#70) :
+  // pas de second brouillon.
+  rattaches?: number;
   // Lignes bancaires dont le traitement a levé (détail en base via logError) :
   // le balayage continue, mais ces lignes n'ont ni draft créé ni réconciliation.
   lignes_en_erreur?: number;
@@ -204,6 +207,79 @@ async function loadEcrituresAnticipees(
         : ['draft', 'pending_cw', 'pending_sync'].includes(r.status),
     )
     .map((r) => ({ id: r.id, date: r.date, totalCents: Math.abs(r.totalCents) }));
+}
+
+// Écriture ANNONCÉE (#70) : créée à la main (MCP `create_brouillon_ecriture`)
+// avant que sa ligne bancaire n'existe — un chèque déposé, un virement promis.
+// Quand la ligne arrive, le scan la rattache à cette écriture au lieu d'en
+// faire un second brouillon. Même logique que l'écriture anticipée d'un
+// remboursement, mais pour les deux sens, et avec rattachement : la ligne est
+// posée sur l'écriture, qui est ensuite reconnue par la clé habituelle
+// (ligne, sous_index, libellé brut).
+export interface EcritureAnnoncee extends EcritureAnticipee {
+  type: 'depense' | 'recette';
+  ventilationGroupId: string | null;
+}
+
+// Candidates : drapeau `attend_ligne_bancaire`, pas encore de ligne, et pas
+// encore rapprochée — locale (brouillon / envoi en cours), ou déjà dans CW
+// mais présente parmi ses écritures non rapprochées (une écriture envoyée
+// puis promue `mirror` attend toujours sa ligne). Bornée à l'exercice scanné
+// quand il est fourni : le brouillon rattaché doit rester visible du scan de
+// cet exercice (cf. `ScanDraftsDeps.exercice`).
+async function loadEcrituresAnnoncees(
+  db: DbWrapper,
+  groupId: string,
+  cwNonRapprochees: Set<number>,
+  bornes: { debut: string; fin: string } | undefined,
+): Promise<EcritureAnnoncee[]> {
+  type Row = {
+    id: string; type: string; status: string; cwId: number | null; date: string;
+    vg: string | null; totalCents: number;
+  };
+  let rows: Row[];
+  try {
+    rows = await db
+      .prepare(
+        `SELECT e.id, e.type, e.status, e.comptaweb_ecriture_id AS cwId, e.date_ecriture AS date,
+                e.ventilation_group_id AS vg,
+                COALESCE(
+                  (SELECT SUM(g.amount_cents) FROM ecritures g
+                    WHERE g.group_id = e.group_id AND g.ventilation_group_id = e.ventilation_group_id),
+                  e.amount_cents) AS totalCents
+           FROM ecritures e
+          WHERE e.group_id = ? AND e.attend_ligne_bancaire = 1 AND e.ligne_bancaire_id IS NULL
+            AND e.type IN ('depense', 'recette')
+            ${bornes ? 'AND e.date_ecriture BETWEEN ? AND ?' : ''}
+          ORDER BY e.id`,
+      )
+      .all<Row>(groupId, ...(bornes ? [bornes.debut, bornes.fin] : []));
+  } catch (err) {
+    // Confort, comme les écritures anticipées : le scan continue sans elles.
+    logError('drafts-scan', 'écritures annoncées non chargées', err, { groupId });
+    return [];
+  }
+  const vus = new Set<string>();
+  return rows
+    .filter((r) =>
+      r.cwId !== null
+        ? cwNonRapprochees.has(r.cwId)
+        : ['draft', 'pending_cw', 'pending_sync'].includes(r.status),
+    )
+    .filter((r) => {
+      // Un groupe de ventilation = une seule écriture annoncée.
+      if (!r.vg) return true;
+      if (vus.has(r.vg)) return false;
+      vus.add(r.vg);
+      return true;
+    })
+    .map((r) => ({
+      id: r.id,
+      date: r.date,
+      totalCents: Math.abs(r.totalCents),
+      type: r.type as 'depense' | 'recette',
+      ventilationGroupId: r.vg,
+    }));
 }
 
 function daysBetween(fromIso: string, toIso: string): number {
@@ -342,6 +418,25 @@ export async function scanDraftsFromComptaweb(
       new Set((data.ecrituresComptables ?? []).map((c) => c.id)),
     );
     const anticipeesUtilisees = new Set<string>();
+    const annoncees = await loadEcrituresAnnoncees(
+      db,
+      groupId,
+      new Set((data.ecrituresComptables ?? []).map((c) => c.id)),
+      bornes,
+    );
+    const annonceesUtilisees = new Set<string>();
+    let rattaches = 0;
+    // Pose la ligne bancaire sur l'écriture annoncée (toutes les lignes de son
+    // groupe de ventilation). `description` n'est jamais touchée ; le libellé
+    // brut devient `libelle_origine`, clé de reconnaissance des scans suivants.
+    const rattacherAnnoncee = db.prepare(
+      `UPDATE ecritures
+          SET ligne_bancaire_id = ?, ligne_bancaire_sous_index = ?,
+              libelle_origine = COALESCE(libelle_origine, ?),
+              attend_ligne_bancaire = 0, updated_at = ?
+        WHERE group_id = ? AND ligne_bancaire_id IS NULL
+          AND (id = ? OR (ventilation_group_id IS NOT NULL AND ventilation_group_id = ?))`,
+    );
 
     for (const ligne of data.ecrituresBancaires) {
       // Une ligne bancaire qui casse ne doit pas emporter les suivantes : le
@@ -459,6 +554,23 @@ export async function scanDraftsFromComptaweb(
           // autre ligne identique → ne pas régénérer (sinon boucle d'arbitrage).
           const twin = await findCwAccountedTwin.get(groupId, c.dateOperation, amountAbs, type, c.libelProposal);
           if (twin) { doublons++; continue; }
+          // Écriture annoncée (#70) : la ligne arrive, on l'y rattache.
+          const annoncee = findEcritureAnticipee(
+            annoncees.filter((a) => a.type === type),
+            c.dateOperation,
+            amountAbs,
+            annonceesUtilisees,
+          );
+          if (annoncee) {
+            annonceesUtilisees.add(annoncee);
+            const vg = annoncees.find((a) => a.id === annoncee)?.ventilationGroupId ?? null;
+            await rattacherAnnoncee.run(
+              c.ligneBancaireId, c.sousLigneIndex, c.libelProposal, currentTimestamp(),
+              groupId, annoncee, vg,
+            );
+            rattaches++;
+            continue;
+          }
           // Virement de remboursement déjà saisi avant sa remontée bancaire.
           if (type === 'depense') {
             const anticipee = findEcritureAnticipee(anticipees, c.dateOperation, amountAbs, anticipeesUtilisees);
@@ -489,7 +601,7 @@ export async function scanDraftsFromComptaweb(
     }
 
     return {
-      crees, existants, supprimes, doublons, corriges, promus, supplantes, anticipes,
+      crees, existants, supprimes, doublons, corriges, promus, supplantes, anticipes, rattaches,
       lignes_en_erreur: lignesEnErreur,
       ecrituresComptables: data.ecrituresComptables,
     };
@@ -559,10 +671,41 @@ export interface SyncDraftResult {
   missingFields?: string[];
 }
 
+export interface SyncDraftOptions {
+  dryRun?: boolean;
+  /**
+   * Statut après l'envoi d'une dépense / recette. `mirror` (défaut) : chemin
+   * historique du bouton « Valider ». `pending_sync` (envoi MCP, #70) :
+   * l'écriture garde l'id Comptaweb créé et attend que le prochain sync_run
+   * la reconnaisse par cet id (clé stable) pour la passer en `mirror`.
+   * Un transfert interne passe toujours en `mirror` : il n'apparaît pas dans
+   * la liste recettes/dépenses que lit le sync, qui ne le promouvrait jamais.
+   */
+  statutApresEnvoi?: 'mirror' | 'pending_sync';
+}
+
+// N° de pièce envoyé à Comptaweb pour une dépense / recette : celui du
+// brouillon, sinon son premier justificatif, sinon son id — ce dernier repli
+// SEULEMENT si un justif est attendu ou présent (le n° pièce sert alors de
+// code de rattachement de la pièce). Une recette sans justif attendu part
+// SANS n° pièce (pas de pièce bidon orpheline côté Comptaweb, demande terrain
+// 2026-06-30). Partagé avec l'aperçu de l'envoi MCP (#70).
+export async function numeroPieceAEnvoyer(
+  db: DbWrapper,
+  ecr: { id: string; numero_piece: string | null; justif_attendu: number },
+): Promise<string> {
+  if (ecr.numero_piece) return ecr.numero_piece;
+  const j = await db
+    .prepare("SELECT id FROM justificatifs WHERE entity_type = 'ecriture' AND entity_id = ? ORDER BY uploaded_at LIMIT 1")
+    .get<{ id: string }>(ecr.id);
+  if (j) return j.id;
+  return ecr.justif_attendu ? ecr.id : '';
+}
+
 export async function syncDraftToComptaweb(
   { groupId }: DraftsContext,
   ecritureId: string,
-  opts: { dryRun?: boolean } = {},
+  opts: SyncDraftOptions = {},
 ): Promise<SyncDraftResult> {
   try {
     const db = getDb();
@@ -631,8 +774,6 @@ export async function syncDraftToComptaweb(
     }
 
     const modeCw = await lookupComptawebId('modes_paiement', ecr.mode_paiement_id, exerciceCode);
-    const justRow = await db.prepare("SELECT COUNT(*) as n FROM justificatifs WHERE entity_type = 'ecriture' AND entity_id = ?").get<{ n: number }>(ecr.id);
-    const hasJust = (justRow?.n ?? 0) > 0;
 
     const missing: string[] = [];
     // L'écriture est sync-bloquée seulement si elle est DÉJÀ dans Comptaweb
@@ -677,18 +818,7 @@ export async function syncDraftToComptaweb(
       return { ok: false, message: `Validation : ${missing.join(', ')}.`, dryRun: false, missingFields: missing };
     }
 
-    let numeropiece = ecr.numero_piece ?? '';
-    if (!numeropiece && hasJust) {
-      const j = await db.prepare("SELECT id FROM justificatifs WHERE entity_type = 'ecriture' AND entity_id = ? ORDER BY uploaded_at LIMIT 1").get<{ id: string }>(ecr.id);
-      if (j) numeropiece = j.id;
-    }
-    // Repli sur l'ID de l'écriture SEULEMENT si un justif est attendu/présent :
-    // le n° pièce sert alors de code de rattachement de la pièce. Une recette
-    // sans justif attendu part SANS n° pièce (pas de pièce bidon orpheline
-    // côté Comptaweb). cf. demande terrain 2026-06-30.
-    if (!numeropiece && (hasJust || ecr.justif_attendu)) {
-      numeropiece = ecr.id;
-    }
+    const numeropiece = await numeroPieceAEnvoyer(db, ecr);
 
     // Carte associée : selon son type, on envoie vers cartebancaire ou
     // carteprocurement.
@@ -728,9 +858,13 @@ export async function syncDraftToComptaweb(
     // Phase 2 introduira `pending_cw` → `mirror` via le sync de retour ;
     // pour l'instant on reste sur le mapping 1:1 ancien `saisie_comptaweb`
     // → `mirror`.
+    // Envoi MCP (#70) : `pending_sync`, `comptaweb_synced` reste à 0 jusqu'à la
+    // promotion `mirror` par le sync_run (même contrat que la création directe).
+    const statut = opts.statutApresEnvoi ?? 'mirror';
+    const synced = statut === 'mirror' ? 1 : 0;
     if (groupRows.length > 1) {
       // Groupe de ventilation : les N lignes forment 1 SEULE pièce CW, donc
-      // elles doivent basculer en `mirror` ENSEMBLE ou pas du tout — d'où la
+      // elles doivent basculer ENSEMBLE ou pas du tout — d'où la
       // transaction. (Le cas mono-ligne, très largement majoritaire et déjà
       // couvert par les tests existants, reste un UPDATE simple ci-dessous :
       // `db.transaction()` sur une BDD `file::memory:` nue ouvrirait sinon une
@@ -738,16 +872,16 @@ export async function syncDraftToComptaweb(
       await db.transaction(async (txDb) => {
         for (const r of groupRows) {
           await txDb.prepare(
-            `UPDATE ecritures SET status = 'mirror', comptaweb_synced = 1,
+            `UPDATE ecritures SET status = ?, comptaweb_synced = ?,
              comptaweb_ecriture_id = ?, numero_piece = ?, updated_at = ? WHERE id = ? AND group_id = ?`,
-          ).run(result.ecritureId ?? null, numeropiece, currentTimestamp(), r.id, groupId);
+          ).run(statut, synced, result.ecritureId ?? null, numeropiece, currentTimestamp(), r.id, groupId);
         }
       });
     } else {
       await db.prepare(
-        `UPDATE ecritures SET status = 'mirror', comptaweb_synced = 1,
+        `UPDATE ecritures SET status = ?, comptaweb_synced = ?,
          comptaweb_ecriture_id = ?, numero_piece = ?, updated_at = ? WHERE id = ?`,
-      ).run(result.ecritureId ?? null, numeropiece, currentTimestamp(), ecr.id);
+      ).run(statut, synced, result.ecritureId ?? null, numeropiece, currentTimestamp(), ecr.id);
     }
     return { ok: true, message: `Synchronisé vers Comptaweb (id ${result.ecritureId}).`, dryRun: false, ecritureId: result.ecritureId };
   } catch (err) {
