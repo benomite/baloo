@@ -20,13 +20,16 @@ import { registerAbandonTools } from './tools/abandons';
 import { registerRemboursementTools } from './tools/remboursements';
 import { registerJustificatifTools } from './tools/justificatifs';
 import { registerInboxTools } from './tools/inbox';
+import { registerDepotsTools } from './tools/depots';
 import { registerComptawebClientTools } from './tools/comptaweb-client';
 import { registerSyncReferentielsTools } from './tools/sync-referentiels';
 import { registerSyncTools } from './tools/sync';
+import { registerSuggestionsLienTools } from './tools/suggestions-lien';
 import { registerCampsTools } from './tools/camps';
 import { registerRepartitionsTools } from './tools/repartitions';
 import { registerAnneeTools } from './tools/annee';
 import { registerClotureTools } from './tools/cloture';
+import { registerRelanceTools } from './tools/relances';
 
 // #61 : +3 tools caisse ↔ Comptaweb (list_mouvements_caisse_baloo_only,
 // push_mouvement_caisse_comptaweb, rapprocher_mouvement_caisse_comptaweb). La caisse suit le modèle des
@@ -105,11 +108,14 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
 
   // Vague 5 — Inbox + Comptaweb interactions + Sync référentiels (9 tools)
   registerInboxTools(server, ctx);
+  // #87 : dépôts de justifs (reject, update, attach → remboursement, share).
+  registerDepotsTools(server, ctx);
   registerComptawebClientTools(server, ctx);
   registerSyncReferentielsTools(server, ctx);
 
   // Phase 2 — Sync incrémentale Comptaweb (2 tools)
   registerSyncTools(server, ctx);
+  registerSuggestionsLienTools(server, ctx);
 
   // Lot 2 — Camps + Répartitions budgétaires (7 + 4 = 11 tools)
   registerCampsTools(server, ctx);
@@ -120,4 +126,7 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
 
   // #89 — contrôle de clôture mensuelle (cloture_mois, lecture seule)
   registerClotureTools(server, ctx);
+
+  // #88 — relance « justificatif manquant » (parité app ↔ MCP, 1 tool)
+  registerRelanceTools(server, ctx);
 }
