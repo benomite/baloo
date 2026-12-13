@@ -12,6 +12,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
 import { getDb } from '@/lib/db';
+import { COMPTA_ROLES } from '@/lib/auth/access';
 import { deleteDraftEcriture } from '@/lib/services/ecritures';
 import {
   restoreSupprimeeToDraft,
@@ -37,11 +38,15 @@ function refus(message: string) {
 }
 
 export function registerEcrituresCycleVieTools(server: McpServer, ctx: McpContext) {
+  // Même accès que /ecritures (requireComptaAccess) : trésorier, RG, chef.
+  const interdit = !(COMPTA_ROLES as readonly string[]).includes(ctx.role);
+  const REFUS_ROLE = 'Accès refusé : réservé aux rôles compta (trésorier, RG, chef).';
   server.tool(
     'supprimer_brouillon',
     "Supprime DÉFINITIVEMENT un brouillon local (status 'draft', jamais envoyé à Comptaweb). Seule exception à la règle « jamais de DELETE » : refusé pour toute écriture qui n'est pas un brouillon (pending_cw, pending_sync, mirror, divergent…) et pour un brouillon qui porte un justificatif, un dépôt ou un remboursement. Même garde-fous que le bouton de l'app.",
     { ecriture_id: z.string().describe('ID du brouillon (ex: ECR-2026-123).') },
     async ({ ecriture_id }) => {
+      if (interdit) return refus(REFUS_ROLE);
       const res = await deleteDraftEcriture(
         { groupId: ctx.groupId, scopeUniteIds: ctx.scopeUniteIds },
         ecriture_id,
@@ -64,6 +69,7 @@ export function registerEcrituresCycleVieTools(server: McpServer, ctx: McpContex
     "Restaure en brouillon local une écriture supprimée dans Comptaweb (status 'supprimee_cw') ou à tort remplacée par ses ventilations ('agrege_remplace') : elle redevient 'draft' et perd son lien Comptaweb. Refusé pour tout autre statut.",
     { ecriture_id: z.string() },
     async ({ ecriture_id }) => {
+      if (interdit) return refus(REFUS_ROLE);
       const res = await restoreSupprimeeToDraft(ctx.groupId, ecriture_id);
       if (!res.ok) return refus(res.reason ? ARBITRAGE_MESSAGES[res.reason] : 'Action impossible.');
       return ok({ ok: true, id: ecriture_id, status: 'draft' });
@@ -77,6 +83,7 @@ export function registerEcrituresCycleVieTools(server: McpServer, ctx: McpContex
       ecriture_id: z.string().optional().describe('Une écriture précise ; omis = toutes les supprimées CW du groupe.'),
     },
     async ({ ecriture_id }) => {
+      if (interdit) return refus(REFUS_ROLE);
       if (ecriture_id) {
         const res = await deleteArbitratedEcriture(ctx.groupId, ecriture_id);
         if (!res.ok) return refus(res.reason ? ARBITRAGE_MESSAGES[res.reason] : 'Action impossible.');
@@ -92,6 +99,7 @@ export function registerEcrituresCycleVieTools(server: McpServer, ctx: McpContex
     "Re-synchronise UNE écriture depuis Comptaweb (comme le bouton « Resynchroniser » de l'app) : relit sa page détail CW et réaligne activité, unité, catégorie et ventilations du miroir local, sans lancer un cycle complet. Refusé si l'écriture n'est pas reliée à Comptaweb.",
     { ecriture_id: z.string() },
     async ({ ecriture_id }) => {
+      if (interdit) return refus(REFUS_ROLE);
       const res = await resyncEcritureDetail(getDb(), ctx.groupId, ecriture_id);
       if (!res.ok) {
         return refus(

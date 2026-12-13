@@ -112,6 +112,26 @@ describe('tools MCP cycle de vie des écritures', () => {
     });
   });
 
+  describe('rôle non compta', () => {
+    it('refuse les 4 tools à un membre, lignes intactes en base', async () => {
+      const membre = captureTools(registerEcrituresCycleVieTools, { groupId: 'g-1', role: 'membre' });
+      await ins('D1', 'draft');
+      await ins('S1', 'supprimee_cw');
+      const r1 = await membre.supprimer_brouillon.handler({ ecriture_id: 'D1' });
+      const r2 = await membre.purger_ecritures_supprimees_cw.handler({});
+      const r3 = await membre.purger_ecritures_supprimees_cw.handler({ ecriture_id: 'S1' });
+      const r4 = await membre.restaurer_ecriture_en_brouillon.handler({ ecriture_id: 'S1' });
+      const r5 = await membre.resync_ecriture.handler({ ecriture_id: 'S1' });
+      for (const r of [r1, r2, r3, r4, r5]) {
+        expect(isError(r)).toBe(true);
+        expect(parseToolResult(r)).toMatch(/Accès refusé/);
+      }
+      expect(await row('D1')).toBeDefined();
+      expect(await row('S1')).toEqual({ status: 'supprimee_cw', comptaweb_ecriture_id: 42 });
+      expect(resyncMock).not.toHaveBeenCalled();
+    });
+  });
+
   describe('restaurer_ecriture_en_brouillon', () => {
     it('remet une supprimée CW en brouillon, sans lien Comptaweb', async () => {
       await ins('E1', 'supprimee_cw');
