@@ -40,7 +40,7 @@ describe('montants français', () => {
 });
 
 describe('parseJournalStructureCsv', () => {
-  const rows = parseJournalStructureCsv(fx('journal-structure.csv'));
+  const rows = parseJournalStructureCsv(fx('journal-structure.csv.txt'));
   it('lit débits et annulations (crédit négatif)', () => {
     expect(rows[0]).toEqual({
       date: '2026-10-05',
@@ -70,7 +70,7 @@ describe('parseJournalStructureCsv', () => {
 
 describe('lecture + tool', () => {
   it('exporte sur la période, filtre et totalise', async () => {
-    const { client, download } = fakeClient(fx('journal-structure.csv'));
+    const { client, download } = fakeClient(fx('journal-structure.csv.txt'));
     const res = await lirePrelevementsNational(client as never, '2026-10-01', '2026-10-31');
     expect(res.prelevements).toHaveLength(3);
     expect(res.totalCentimes).toBe(123456 - 10005 + 4250);
@@ -80,7 +80,7 @@ describe('lecture + tool', () => {
   });
 
   it('le tool renvoie le total et ne fait que lire (GET + export)', async () => {
-    const { client } = fakeClient(fx('journal-structure.csv'));
+    const { client } = fakeClient(fx('journal-structure.csv.txt'));
     clientMock.client = client;
     const tool = captureTools(registerIntranetPrelevementsTools)['intranet_prelevements_national'];
     const out = (await tool.handler({ date_debut: '2026-10-01', date_fin: '2026-10-31' })) as {
