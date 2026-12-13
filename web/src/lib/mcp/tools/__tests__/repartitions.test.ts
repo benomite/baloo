@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerRepartitionsTools } from '../repartitions';
 
 const FAKE_REP = {
@@ -47,7 +47,7 @@ describe('repartitions tools (Lot 2)', () => {
 
   it('list_repartitions retourne un tableau JSON avec montants formatés', async () => {
     const r = await tools.list_repartitions.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string; montant: string }>;
+    const parsed = parseItems<{ id: string; montant: string }>(r);
     expect(parsed[0].id).toBe('rep-abc123-def4');
     expect(parsed[0].montant).toMatch(/1200,00/);
   });

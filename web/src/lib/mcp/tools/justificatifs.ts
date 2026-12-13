@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, FETCH_ALL, paginate, listResult } from '../paging';
 import { listJustificatifs } from '@/lib/services/justificatifs';
 
 // NB : `attach_justificatif` et `upload_justificatif_orphan` NE SONT PAS
@@ -14,11 +15,11 @@ export function registerJustificatifTools(server: McpServer, ctx: McpContext) {
     {
       entity_type: z.string().optional(),
       entity_id: z.string().optional(),
-      limit: z.number().int().min(1).max(500).default(50),
+      ...PAGING_SHAPE,
     },
-    async (params) => {
-      const rows = await listJustificatifs({ groupId: ctx.groupId }, params);
-      return { content: [{ type: 'text' as const, text: JSON.stringify(rows, null, 2) }] };
+    async ({ limit, offset, ...filters }) => {
+      const rows = await listJustificatifs({ groupId: ctx.groupId }, { ...filters, limit: FETCH_ALL });
+      return listResult(paginate(rows, { limit, offset }));
     },
   );
 }

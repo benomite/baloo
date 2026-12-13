@@ -32,11 +32,16 @@ describe('tools caisse ↔ Comptaweb (#61)', () => {
     const r = parseToolResult(await tools.list_mouvements_caisse_baloo_only.handler({})) as {
       total: number;
       montant_total: string;
-      mouvements: Array<{ montant: string }>;
+      items: Array<{ montant: string }>;
+      source: string;
+      has_more: boolean;
+      last_sync_at: string | null;
     };
     expect(r.total).toBe(2);
+    expect(r.has_more).toBe(false);
+    expect(r.source).toBe('comptaweb_copy');
     expect(r.montant_total).toMatch(/^7,00/);
-    expect(r.mouvements[0].montant).toMatch(/-8,00/);
+    expect(r.items[0].montant).toMatch(/-8,00/);
   });
 
   it('push : transmet dry_run et rend isError quand le service refuse', async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerCampsTools } from '../camps';
 
 const FAKE_CAMP = {
@@ -115,21 +115,21 @@ describe('camps tools (Lot 2)', () => {
 
   it('list_camps retourne un tableau JSON parsable', async () => {
     const r = await tools.list_camps.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string; name: string }>;
+    const parsed = parseItems<{ id: string; name: string }>(r);
     expect(parsed[0].id).toBe('CAMP-2026-001');
     expect(parsed[0].name).toBe('Camp été Castors 2026');
   });
 
   it('list_camps filtre par statut (passé au service + filtre local)', async () => {
     const r = await tools.list_camps.handler({ statut: 'preparation' });
-    const parsed = parseToolResult(r) as Array<{ statut: string }>;
+    const parsed = parseItems<{ statut: string }>(r);
     expect(parsed).toHaveLength(1);
     expect(parsed[0].statut).toBe('preparation');
   });
 
   it('list_camps filtre exclut les camps non correspondants', async () => {
     const r = await tools.list_camps.handler({ statut: 'cloture' });
-    const parsed = parseToolResult(r) as Array<unknown>;
+    const parsed = parseItems(r);
     expect(parsed).toHaveLength(0);
   });
 
@@ -165,10 +165,10 @@ describe('camps tools (Lot 2)', () => {
   it('list_avances_camp formate les montants', async () => {
     const r = await tools.list_avances_camp.handler({ camp_id: 'CAMP-2026-001' });
     const parsed = parseToolResult(r) as {
-      avances: Array<{ montant: string }>;
+      items: Array<{ montant: string }>;
       summary: { totalVerse: string; enCoursCount: number };
     };
-    expect(parsed.avances[0].montant).toMatch(/500,00/);
+    expect(parsed.items[0].montant).toMatch(/500,00/);
     expect(parsed.summary.totalVerse).toMatch(/500,00/);
     expect(parsed.summary.enCoursCount).toBe(1);
   });

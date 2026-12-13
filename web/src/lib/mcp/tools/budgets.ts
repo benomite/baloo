@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listBudgets,
   createBudget,
@@ -18,10 +19,10 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'list_budgets',
     'Liste les budgets annuels du groupe.',
-    { saison: z.string().optional() },
-    async ({ saison }) => {
+    { saison: z.string().optional(), ...PAGING_SHAPE },
+    async ({ saison, limit, offset }) => {
       const rows = await listBudgets({ groupId: ctx.groupId }, { saison });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(rows, null, 2) }] };
+      return listResult(paginate(rows, { limit, offset }));
     },
   );
 
@@ -85,16 +86,16 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'list_budget_lignes',
     "Liste les lignes d'un budget, avec totaux par type.",
-    { budget_id: z.string() },
-    async ({ budget_id }) => {
+    { budget_id: z.string(), ...PAGING_SHAPE },
+    async ({ budget_id, limit, offset }) => {
       const data = await listBudgetLignes({ groupId: ctx.groupId }, budget_id);
-      const result = {
-        lignes: data.lignes.map((l) => ({ ...l, montant: formatAmount(l.amount_cents) })),
+      const items = data.lignes.map((l) => ({ ...l, montant: formatAmount(l.amount_cents) }));
+      // Les totaux portent sur toutes les lignes du budget, pas sur la page.
+      return listResult(paginate(items, { limit, offset }), {
         total_depenses: formatAmount(data.total_depenses_cents),
         total_recettes: formatAmount(data.total_recettes_cents),
         solde: formatAmount(data.solde_cents),
-      };
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+      });
     },
   );
 

@@ -1,16 +1,17 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import { listCartes, createCarte, updateCarte } from '@/lib/services/cartes';
 
 export function registerCarteTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'list_cartes',
     "Liste les cartes (CB classique + procurement) du groupe. Utilisé pour afficher dans les formulaires Baloo et pour l'inférence depuis l'intitulé bancaire.",
-    { statut: z.enum(['active', 'ancienne']).optional() },
-    async ({ statut }) => {
+    { statut: z.enum(['active', 'ancienne']).optional(), ...PAGING_SHAPE },
+    async ({ statut, limit, offset }) => {
       const rows = await listCartes({ groupId: ctx.groupId }, { statut });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(rows, null, 2) }] };
+      return listResult(paginate(rows, { limit, offset }));
     },
   );
 
