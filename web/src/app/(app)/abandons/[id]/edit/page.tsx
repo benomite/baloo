@@ -38,7 +38,7 @@ export default async function EditAbandonPage({
   if (!canEditAbandon(a.status, { isAdmin, isOwner })) {
     redirect(
       `/abandons/${id}?error=` +
-        encodeURIComponent('Cette demande n’est plus modifiable (elle n’est plus à traiter).'),
+        encodeURIComponent('Cette demande n’est plus modifiable (elle est déjà validée).'),
     );
   }
 
@@ -56,6 +56,13 @@ export default async function EditAbandonPage({
         title={`Modifier ${a.id}`}
         subtitle="Tu peux corriger la demande et ajouter des pièces tant qu’elle n’a pas été validée. La feuille est régénérée et re-signée."
       />
+
+      {a.status === 'refuse' && (
+        <Alert variant="error" className="mb-6">
+          Demande refusée{a.motif_refus ? ` — motif : ${a.motif_refus}` : ''}. Corrige-la puis
+          renvoie-la : elle repassera à traiter et les trésoriers seront prévenus.
+        </Alert>
+      )}
 
       {sp.error && (
         <Alert variant="error" className="mb-6">

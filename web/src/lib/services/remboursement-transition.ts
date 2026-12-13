@@ -3,10 +3,14 @@
 
 import { getDb } from '../db';
 import { getRemboursement, updateRemboursement } from './remboursements';
-import { getRembsTransitionGuard } from './remboursements-transitions';
-import { signAndRefreshRemboursementPdf } from './remboursement-signing';
+import { getRembsTransitionGuard, ROLE_DEMANDEUR } from './remboursements-transitions';
+import {
+  signAndRefreshRemboursementPdf,
+  expireValidationSignaturesAndRefresh,
+} from './remboursement-signing';
+import { recordRemboursementEvent } from './remboursement-historique';
 import { sendRemboursementStatusChangedEmail } from '../email/remboursement';
-import { notifierRgAContresigner } from './demande-notifications';
+import { notifierRgAContresigner, notifierRemboursementRessoumis } from './demande-notifications';
 import { resolveAppUrl } from '../app-url';
 import { logError } from '../log';
 import type { RemboursementStatus } from '../types';
@@ -75,7 +79,17 @@ export async function applyRemboursementTransition(
   if (!guard) {
     return { ok: false, reason: 'unknown_status', message: `Statut inconnu : ${targetStatus}.` };
   }
-  if (!guard.allowedRoles.includes(ctx.role)) {
+  // #144 : la resoumission est ouverte à celui qui a déposé la demande, quel
+  // que soit son rôle — il faut donc lire la demande avant de juger le rôle.
+  let role = ctx.role;
+  let preloaded: Awaited<ReturnType<typeof getRemboursement>> | undefined;
+  if (targetStatus === 'a_traiter' && !guard.allowedRoles.includes(role)) {
+    preloaded = await getRemboursement({ groupId: ctx.groupId }, id);
+    if (preloaded?.submitted_by_user_id && preloaded.submitted_by_user_id === ctx.userId) {
+      role = ROLE_DEMANDEUR;
+    }
+  }
+  if (!guard.allowedRoles.includes(role)) {
     return {
       ok: false,
       reason: 'wrong_role',
@@ -91,7 +105,7 @@ export async function applyRemboursementTransition(
   }
 
   // 2. Récupération du remboursement
-  const rbt = await getRemboursement({ groupId: ctx.groupId }, id);
+  const rbt = preloaded ?? (await getRemboursement({ groupId: ctx.groupId }, id));
   if (!rbt) {
     return { ok: false, reason: 'not_found', message: 'Demande introuvable.' };
   }
@@ -115,6 +129,13 @@ export async function applyRemboursementTransition(
     };
   }
 
+  // 4bis. Resoumission : les validations et signatures d'avant le refus ne
+  // comptent plus (marquées périmées, jamais supprimées). Le motif du refus
+  // reste sur la demande : il fait partie de son historique.
+  if (targetStatus === 'a_traiter') {
+    await expireValidationSignaturesAndRefresh(ctx.groupId, id);
+  }
+
   // 5. Mise à jour BDD
   const today = new Date().toISOString().split('T')[0];
   await updateRemboursement(
@@ -126,6 +147,19 @@ export async function applyRemboursementTransition(
       ...(targetStatus === 'refuse' ? { motif_refus: motif } : {}),
     },
   );
+
+  // Historique (#150) : le refus et son motif, la resoumission et le refus
+  // qu'elle clôt, restent consultables même si motif_refus est réécrit.
+  if (targetStatus === 'refuse' || targetStatus === 'a_traiter') {
+    try {
+      await recordRemboursementEvent(id, targetStatus === 'refuse' ? 'refuse' : 'resoumis', {
+        motif: targetStatus === 'refuse' ? motif : rbt.motif_refus,
+        acteurUserId: ctx.userId,
+      });
+    } catch (err) {
+      logError('remboursements', 'Historique non écrit', err);
+    }
+  }
 
   // 6. Signature électronique (best-effort — ne bloque pas la transition)
   if (targetStatus === 'valide_tresorier' || targetStatus === 'valide_rg') {
@@ -179,6 +213,21 @@ export async function applyRemboursementTransition(
         demandeur: rbt.demandeur,
         nature: rbt.nature,
         amount_cents: rbt.total_cents ?? rbt.amount_cents,
+      },
+      opts.appUrl,
+    );
+  }
+
+  // 9. Resoumise après un refus : les validateurs (trésoriers) sont prévenus.
+  if (targetStatus === 'a_traiter') {
+    await notifierRemboursementRessoumis(
+      ctx,
+      {
+        id: rbt.id,
+        demandeur: rbt.demandeur,
+        nature: rbt.nature,
+        amount_cents: rbt.total_cents ?? rbt.amount_cents,
+        motif_refus: rbt.motif_refus,
       },
       opts.appUrl,
     );

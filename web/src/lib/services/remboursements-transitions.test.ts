@@ -112,10 +112,32 @@ describe('isAllowedRembsTransition', () => {
       const r = isAllowedRembsTransition('a_traiter', 'foo_bar', 'tresorier');
       expect(r).toEqual({ ok: false, reason: 'unknown_status' });
     });
-    it('a_traiter n est jamais une cible (statut initial)', () => {
-      expect(REMBOURSEMENTS_TRANSITIONS['a_traiter']).toBeUndefined();
-      const r = isAllowedRembsTransition('refuse', 'a_traiter', 'tresorier');
-      expect(r).toEqual({ ok: false, reason: 'unknown_status' });
+    it('a_traiter n est cible que depuis refuse (#144)', () => {
+      expect(REMBOURSEMENTS_TRANSITIONS['a_traiter'].from).toEqual(['refuse']);
+    });
+  });
+
+  describe('resoumission après refus (#144) : refuse → a_traiter', () => {
+    for (const role of ['demandeur', 'tresorier', 'RG']) {
+      it(`refuse → a_traiter par ${role} : OK`, () => {
+        expect(isAllowedRembsTransition('refuse', 'a_traiter', role)).toEqual({ ok: true });
+      });
+    }
+    it('un autre rôle (chef) ne peut pas resoumettre', () => {
+      expect(isAllowedRembsTransition('refuse', 'a_traiter', 'chef'))
+        .toEqual({ ok: false, reason: 'wrong_role' });
+    });
+    for (const from of ['a_traiter', 'valide_tresorier', 'valide_rg', 'virement_effectue', 'termine']) {
+      it(`${from} → a_traiter : refusé (seul refuse rouvre)`, () => {
+        expect(isAllowedRembsTransition(from, 'a_traiter', 'tresorier'))
+          .toEqual({ ok: false, reason: 'wrong_source' });
+      });
+    }
+    it('le demandeur ne gagne aucune autre transition', () => {
+      expect(isAllowedRembsTransition('a_traiter', 'valide_tresorier', 'demandeur'))
+        .toEqual({ ok: false, reason: 'wrong_role' });
+      expect(isAllowedRembsTransition('a_traiter', 'refuse', 'demandeur'))
+        .toEqual({ ok: false, reason: 'wrong_role' });
     });
   });
 });

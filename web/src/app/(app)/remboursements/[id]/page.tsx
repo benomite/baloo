@@ -27,6 +27,10 @@ import { DetailDepensesTable } from '@/components/rembs/detail-depenses-table';
 import { justifUrl } from '@/lib/justif-url';
 import { getRemboursement } from '@/lib/queries/remboursements';
 import { listLignes } from '@/lib/services/remboursements';
+import {
+  listRemboursementHistorique,
+  type RemboursementHistoriqueEntry,
+} from '@/lib/services/remboursement-historique';
 import { listAssignationsLignes, computeCouverture } from '@/lib/services/remboursement-justifs';
 import { listSignatures, verifyChain } from '@/lib/services/signatures';
 import { listJustificatifs } from '@/lib/queries/justificatifs';
@@ -69,7 +73,7 @@ export default async function RemboursementDetailPage({
 }) {
   const { id } = await params;
 
-  const [sp, ctx, r, lignes, justificatifs, feuilles, ribFiles, signatures, chain, assignations] =
+  const [sp, ctx, r, lignes, justificatifs, feuilles, ribFiles, signatures, chain, assignations, historique] =
     await Promise.all([
       searchParams,
       getCurrentContext(),
@@ -81,6 +85,7 @@ export default async function RemboursementDetailPage({
       listSignatures('remboursement', id),
       verifyChain('remboursement', id),
       listAssignationsLignes(id),
+      listRemboursementHistorique(id),
     ]);
   if (!r) notFound();
 
@@ -108,7 +113,8 @@ export default async function RemboursementDetailPage({
   const isRG = ctx.role === 'RG';
 
   const isOwner = !!r.submitted_by_user_id && r.submitted_by_user_id === ctx.userId;
-  const canEditFull = (isOwner && r.status === 'a_traiter') || isAdmin;
+  const canEditFull = (isOwner && (r.status === 'a_traiter' || r.status === 'refuse')) || isAdmin;
+  const canResubmit = (isOwner || isAdmin) && r.status === 'refuse';
   const canPatchNotes =
     (isOwner || isAdmin) && r.status !== 'a_traiter' && r.status !== 'refuse';
   // A1 : refus possible seulement tant qu'une validation est attendue.
@@ -175,15 +181,31 @@ export default async function RemboursementDetailPage({
       )}
 
       {r.status !== 'refuse' ? (
-        <StatusTimeline currentIdx={currentIdx} signedRoles={signedRoles} />
+        <>
+          {r.motif_refus && (
+            <Alert variant="info" className="mb-4">
+              Cette demande a déjà été refusée puis resoumise — motif du refus : {r.motif_refus}.
+            </Alert>
+          )}
+          <StatusTimeline currentIdx={currentIdx} signedRoles={signedRoles} />
+        </>
       ) : (
         <Alert variant="error" icon={XCircle} className="mb-6">
           Demande refusée{r.motif_refus ? ` — motif : ${r.motif_refus}` : ''}.
+          {canResubmit && (
+            <form action={updateRemboursementStatus.bind(null, id, 'a_traiter')} className="mt-3">
+              <PendingButton size="sm">Resoumettre telle quelle</PendingButton>
+              <span className="ml-2 text-fg-muted">
+                ou « Modifier » pour corriger lignes, justificatifs et RIB avant de resoumettre.
+              </span>
+            </form>
+          )}
         </Alert>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_minmax(280px,320px)] gap-6 items-start">
         <div className="space-y-6">
+          <HistoriqueCard entries={historique} />
           <Section title="Demandeur">
             <dl className="grid grid-cols-1 sm:grid-cols-[110px_1fr] gap-x-4 gap-y-2 text-[13px]">
               <dt className="text-fg-muted">Nom</dt>
@@ -371,6 +393,33 @@ const STEP_SIGNER_ROLE: Record<string, string> = {
   valide_tresorier: 'tresorier',
   valide_rg: 'RG',
 };
+
+const HISTORIQUE_LABEL: Record<RemboursementHistoriqueEntry['evenement'], string> = {
+  refuse: 'Refusé',
+  resoumis: 'Corrigé et renvoyé',
+};
+
+// Refus et renvois : un refus (et son motif) n'y disparaît jamais.
+function HistoriqueCard({ entries }: { entries: RemboursementHistoriqueEntry[] }) {
+  if (entries.length === 0) return null;
+  return (
+    <Section title="Historique">
+      <ul className="space-y-2 text-[13px]">
+        {entries.map((e) => (
+          <li key={e.id}>
+            <span className="font-medium text-fg">{HISTORIQUE_LABEL[e.evenement]}</span>{' '}
+            <span className="text-fg-subtle tabular-nums">{e.created_at.slice(0, 10)}</span>
+            {e.motif && (
+              <div className="text-fg-muted">
+                {e.evenement === 'refuse' ? 'Motif' : 'Motif du refus précédent'} : {e.motif}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
 
 function StatusTimeline({
   currentIdx,

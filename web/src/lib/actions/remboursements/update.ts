@@ -10,6 +10,7 @@ import { attachTeleversement } from '../../services/justif-televersements';
 import { getGroupe } from '../../services/groupes';
 import { signAndRefreshRemboursementPdf } from '../../services/remboursement-signing';
 import { supersedeSignatures } from '../../services/signatures';
+import { applyRemboursementTransition } from '../../services/remboursement-transition';
 import { planEditImpact } from '../../services/remboursement-edit-impact';
 import { logError } from '../../log';
 import {
@@ -54,7 +55,8 @@ async function updateMyRemboursementBody(id: string, formData: FormData): Promis
   const isOwner = !!rbt!.submitted_by_user_id && rbt!.submitted_by_user_id === ctx.userId;
   if (!isAdmin && !isOwner) fail('Tu n’as pas le droit de modifier cette demande.');
 
-  if (rbt!.status !== 'a_traiter' && !isAdmin) {
+  // #144 : le demandeur corrige aussi une demande refusée (et la resoumet).
+  if (rbt!.status !== 'a_traiter' && !(isOwner && rbt!.status === 'refuse') && !isAdmin) {
     fail('La demande a déjà été validée. Seuls les admins peuvent encore la modifier en full.');
   }
 
@@ -64,7 +66,9 @@ async function updateMyRemboursementBody(id: string, formData: FormData): Promis
   // `a_traiter`) — bug RBT-2026-030, 2026-08-17.
   const impact = planEditImpact(rbt!.status);
   if (!impact.allowed) fail(impact.reason);
-  const resetStatusTo = impact.allowed ? impact.resetStatusTo : null;
+  const resettingRefused = rbt!.status === 'refuse';
+  // Un refus repasse par la transition (signatures périmées, validateurs prévenus).
+  const resetStatusTo = impact.allowed && !resettingRefused ? impact.resetStatusTo : null;
 
   const { prenom, nom, email } = parseIdentiteFromForm(formData, fail);
   const lignes = parseLignesFromForm(formData, fail);
@@ -146,6 +150,23 @@ async function updateMyRemboursementBody(id: string, formData: FormData): Promis
     await getDb()
       .prepare('UPDATE remboursements SET status = ?, updated_at = ? WHERE id = ? AND group_id = ?')
       .run(resetStatusTo, new Date().toISOString(), id, ctx.groupId);
+  }
+  if (resettingRefused) {
+    const meta = await captureClientMeta();
+    const res = await applyRemboursementTransition(
+      {
+        groupId: ctx.groupId,
+        role: ctx.role,
+        userId: ctx.userId,
+        email: ctx.email,
+        name: ctx.name,
+        scopeUniteIds: ctx.scopeUniteIds,
+      },
+      id,
+      'a_traiter',
+      { clientMeta: meta },
+    );
+    if (!res.ok) fail(res.message);
   }
   try {
     const meta = await captureClientMeta();

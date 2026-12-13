@@ -27,13 +27,14 @@ vi.mock('../../storage', async (importOriginal) => ({
 
 import {
   AbandonAttestationError,
+  AbandonForbiddenError,
   computeAbandonHash,
   declareAbandon,
   reviseAbandon,
   type AbandonActor,
 } from '../abandon-signing';
 import { applyAbandonTransition } from '../abandon-transition';
-import { getAbandon, type CreateAbandonInput } from '../abandons';
+import { getAbandon, listAbandonHistorique, type CreateAbandonInput } from '../abandons';
 import { listSignatures, verifyChain } from '../signatures';
 import { registerAbandonTools } from '../../mcp/tools/abandons';
 import { captureTools, parseToolResult } from '../../mcp/tools/__tests__/test-helpers';
@@ -43,6 +44,7 @@ const DONATEUR: AbandonActor = {
   userId: 'u-jean',
   email: 'jean@ex.org',
   name: 'Jean Test',
+  role: 'membre',
 };
 
 const SAISIE: CreateAbandonInput = {
@@ -78,6 +80,10 @@ beforeEach(async () => {
       status TEXT NOT NULL DEFAULT 'a_traiter', motif_refus TEXT, sent_to_national_at TEXT,
       cerfa_emis INTEGER NOT NULL DEFAULT 0, cerfa_emis_at TEXT, notes TEXT,
       submitted_by_user_id TEXT, created_at TEXT, updated_at TEXT
+    );
+    CREATE TABLE abandons_historique (
+      id TEXT PRIMARY KEY, abandon_id TEXT NOT NULL, evenement TEXT NOT NULL, motif TEXT,
+      acteur_user_id TEXT, created_at TEXT
     );
     CREATE TABLE signatures (
       id TEXT PRIMARY KEY, document_type TEXT, document_id TEXT, signer_role TEXT,
@@ -213,6 +219,85 @@ describe('valider un abandon : le validateur signe à son tour', () => {
     const a = await declareAbandon(DONATEUR, { ...SAISIE, attestation: true });
     await applyAbandonTransition(TRESORIER, a.id, 'refuse', { motif: 'doublon' });
     expect((await listSignatures('abandon', a.id)).map((s) => s.signer_role)).toEqual(['demandeur']);
+  });
+});
+
+describe('un abandon refusé est corrigé et renvoyé par son demandeur (#145)', () => {
+  const NOUVELLE = {
+    ...SAISIE,
+    prenom: 'Jean',
+    nom: 'Test',
+    email: 'jean@ex.org',
+    unite_id: null,
+    notes: null,
+    amount_cents: 9_900,
+  };
+
+  async function refuse() {
+    const a = await declareAbandon(DONATEUR, { ...SAISIE, attestation: true });
+    await applyAbandonTransition(TRESORIER, a.id, 'valide');
+    await applyAbandonTransition(TRESORIER, a.id, 'refuse', { motif: 'justificatif illisible' });
+    return a;
+  }
+
+  it('renvoi : repasse à traiter, anciennes signatures (donateur + validation) périmées, refus gardé dans l’historique', async () => {
+    const a = await refuse();
+    expect((await getAbandon({ groupId: 'g' }, a.id))?.status).toBe('refuse');
+
+    const revu = await reviseAbandon(DONATEUR, a.id, NOUVELLE, { attestation: true });
+    expect(revu).toMatchObject({ status: 'a_traiter', amount_cents: 9_900, motif_refus: null });
+
+    // Seule la nouvelle signature du donateur compte ; les anciennes sont gardées, périmées.
+    expect((await listSignatures('abandon', a.id)).map((s) => s.signer_role)).toEqual(['demandeur']);
+    expect(await listSignatures('abandon', a.id, db, { includeSuperseded: true })).toHaveLength(3);
+
+    const historique = await listAbandonHistorique(a.id);
+    expect(historique.map((h) => [h.evenement, h.motif])).toEqual([
+      ['refuse', 'justificatif illisible'],
+      ['resoumis', 'justificatif illisible'],
+    ]);
+  });
+
+  it('un tiers ne peut pas renvoyer l’abandon d’un autre', async () => {
+    const a = await refuse();
+    await expect(
+      reviseAbandon({ ...DONATEUR, userId: 'u-autre', email: 'autre@ex.org' }, a.id, NOUVELLE, { attestation: true }),
+    ).rejects.toBeInstanceOf(AbandonForbiddenError);
+    expect((await getAbandon({ groupId: 'g' }, a.id))?.status).toBe('refuse');
+  });
+
+  it('un abandon validé ne se renvoie pas', async () => {
+    const a = await declareAbandon(DONATEUR, { ...SAISIE, attestation: true });
+    await applyAbandonTransition(TRESORIER, a.id, 'valide');
+    expect(await reviseAbandon(DONATEUR, a.id, NOUVELLE, { attestation: true })).toBeNull();
+  });
+
+  it('le trésorier rouvre un refus depuis le MCP : à traiter, historique gardé', async () => {
+    const a = await refuse();
+    const treso = captureTools(registerAbandonTools, { userId: 'u-treso', groupId: 'g', role: 'tresorier' });
+    const r = parseToolResult(
+      await treso.transition_abandon.handler({ id: a.id, target_status: 'a_traiter' }),
+    );
+    expect(r).toEqual({ ok: true });
+    expect((await getAbandon({ groupId: 'g' }, a.id))?.status).toBe('a_traiter');
+    expect((await listAbandonHistorique(a.id)).map((h) => h.evenement)).toEqual(['refuse', 'reouvert']);
+
+    // La validation d'avant le refus est périmée (gardée pour l'audit) : seule la signature du demandeur compte.
+    expect((await listSignatures('abandon', a.id)).map((s) => s.signer_role)).toEqual(['demandeur']);
+    expect(await listSignatures('abandon', a.id, db, { includeSuperseded: true })).toHaveLength(2);
+  });
+
+  it('le demandeur renvoie son refus depuis le MCP (update_abandon), un tiers est refusé', async () => {
+    const a = await refuse();
+    const args = { id: a.id, montant: '99,00', attestation: true };
+    const tiers = captureTools(registerAbandonTools, { userId: 'u-autre', groupId: 'g', role: 'membre' });
+    const refus = await tiers.update_abandon.handler(args);
+    expect((refus as { isError?: boolean }).isError).toBe(true);
+    expect((await getAbandon({ groupId: 'g' }, a.id))?.status).toBe('refuse');
+
+    const jean = captureTools(registerAbandonTools, { userId: 'u-jean', groupId: 'g', role: 'membre' });
+    const ok = parseToolResult(await jean.update_abandon.handler(args));
+    expect(ok).toMatchObject({ status: 'a_traiter', amount_cents: 9_900 });
   });
 });
 
