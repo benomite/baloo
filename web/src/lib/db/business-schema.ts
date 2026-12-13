@@ -899,6 +899,23 @@ export async function ensureBusinessSchema(): Promise<void> {
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
     );
     CREATE INDEX IF NOT EXISTS idx_oauth_access_tokens_user ON oauth_access_tokens(user_id);
+
+    -- Refresh tokens (#128) : rotatifs, un par échange. family_id relie toute
+    -- la chaîne d'une connexion ; access_token_hash = l'access token émis avec.
+    CREATE TABLE IF NOT EXISTS oauth_refresh_tokens (
+      token_hash TEXT PRIMARY KEY,
+      family_id TEXT NOT NULL,
+      client_id TEXT NOT NULL REFERENCES oauth_clients(client_id),
+      user_id TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      access_token_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      revoked_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_oauth_refresh_tokens_family ON oauth_refresh_tokens(family_id);
+    CREATE INDEX IF NOT EXISTS idx_oauth_refresh_tokens_access ON oauth_refresh_tokens(access_token_hash);
   `);
 
   // Task 1 Phase 2 : table d'audit `sync_runs` pour le sync incrémental

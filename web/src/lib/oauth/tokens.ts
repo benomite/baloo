@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'crypto';
 
 const CODE_PREFIX = 'boc_';
 const ACCESS_TOKEN_PREFIX = 'boa_';
+const REFRESH_TOKEN_PREFIX = 'bor_';
 
 export interface GeneratedToken {
   plain: string;
@@ -29,4 +30,8 @@ export function generateAccessToken(): GeneratedToken {
 
 export function hashOauthToken(plain: string): string {
   return createHash('sha256').update(plain).digest('hex');
+}
+
+export function generateRefreshToken(): GeneratedToken {
+  return genToken(REFRESH_TOKEN_PREFIX);
 }

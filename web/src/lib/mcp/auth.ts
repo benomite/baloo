@@ -1,5 +1,5 @@
 import { getDb } from '../db';
-import { verifyAccessToken } from '../services/oauth-access-tokens';
+import { checkAccessToken, type AccessTokenRefusal } from '../services/oauth-access-tokens';
 import { loadUserUniteIds } from '../auth/user-unites';
 import type { ClientMeta } from '../client-meta';
 
@@ -14,9 +14,15 @@ export interface McpContext {
   clientMeta?: ClientMeta;
 }
 
-export async function verifyOauthAccessToken(rawToken: string): Promise<McpContext | null> {
-  const tokenCtx = await verifyAccessToken(rawToken);
-  if (!tokenCtx) return null;
+export type OauthAccessCheck =
+  | { ok: true; ctx: McpContext }
+  | { ok: false; reason: AccessTokenRefusal };
+
+/** Vérifie un access token et dit pourquoi il est refusé (#128). */
+export async function checkOauthAccessToken(rawToken: string): Promise<OauthAccessCheck> {
+  const res = await checkAccessToken(rawToken);
+  if (!res.ok) return res;
+  const tokenCtx = res.ctx;
 
   const db = getDb();
   const row = await db
@@ -26,14 +32,23 @@ export async function verifyOauthAccessToken(rawToken: string): Promise<McpConte
     )
     .get<{ group_id: string; role: string }>(tokenCtx.user_id);
 
-  if (!row) return null;
+  // Utilisateur disparu : le jeton ne correspond plus à rien.
+  if (!row) return { ok: false, reason: 'unknown' };
 
   return {
-    userId: tokenCtx.user_id,
-    groupId: row.group_id,
-    role: row.role,
-    scopeUniteIds: await loadUserUniteIds(db, tokenCtx.user_id),
-    scope: tokenCtx.scope,
-    clientId: tokenCtx.client_id,
+    ok: true,
+    ctx: {
+      userId: tokenCtx.user_id,
+      groupId: row.group_id,
+      role: row.role,
+      scopeUniteIds: await loadUserUniteIds(db, tokenCtx.user_id),
+      scope: tokenCtx.scope,
+      clientId: tokenCtx.client_id,
+    },
   };
+}
+
+export async function verifyOauthAccessToken(rawToken: string): Promise<McpContext | null> {
+  const res = await checkOauthAccessToken(rawToken);
+  return res.ok ? res.ctx : null;
 }
