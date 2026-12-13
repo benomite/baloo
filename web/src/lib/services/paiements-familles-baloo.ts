@@ -35,7 +35,7 @@ export async function chargerDonneesBaloo(groupId: string, du: string, au: strin
     .all<{ id: string; date: string; montant_centimes: number; texte: string | null }>(groupId, debut, fin);
   const credits = await db
     .prepare(
-      `SELECT id, date_ecriture AS date, amount_cents AS montant_centimes, description AS libelle
+      `SELECT id, date_ecriture AS date, amount_cents AS montant_centimes, COALESCE(libelle_origine, description) AS libelle
        FROM ecritures
        WHERE group_id = ? AND type = 'recette' AND date_ecriture BETWEEN ? AND ?${horsFusionnesSql('')}`,
     )
