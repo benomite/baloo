@@ -4,8 +4,11 @@
 // (déjà couverte par sync-cycle.test.ts) — seulement la surface MCP :
 // noms exposés, schémas, routage du retour.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { parseToolResult } from './test-helpers';
 import { registerSyncTools, withSyncFresh } from '../sync';
 
 vi.mock('@/lib/services/sync-cycle', () => ({
@@ -33,15 +36,45 @@ vi.mock('@/lib/db', () => ({
 }));
 
 describe('sync MCP tools (Phase 2 Task 5)', () => {
-  const tools = captureTools(registerSyncTools);
+  // Vrai McpServer + Client en mémoire : les appels passent par la validation
+  // d'entrée du SDK, comme un client réel.
+  const tools = {
+    sync_run: {
+      handler: (input: Record<string, unknown> = {}) =>
+        client.callTool({ name: 'sync_run', arguments: input }),
+    },
+    sync_status: {
+      handler: () => client.callTool({ name: 'sync_status', arguments: {} }),
+    },
+  };
+  let client: Client;
+  let listed: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }>;
+
+  beforeAll(async () => {
+    const server = new McpServer({ name: 'test', version: '0.0.0' });
+    registerSyncTools(server, {
+      userId: 'u-test',
+      groupId: 'g-test',
+      role: 'tresorier',
+      scopeUniteIds: [],
+      scope: 'mcp:read mcp:write',
+      clientId: 'client-test',
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    client = new Client({ name: 'test-client', version: '0.0.0' });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    listed = (await client.listTools()).tools as typeof listed;
+  });
   beforeEach(() => vi.clearAllMocks());
 
   it('expose les 2 tools attendus', () => {
-    expect(Object.keys(tools).sort()).toEqual(['sync_run', 'sync_status']);
+    expect(listed.map((t) => t.name).sort()).toEqual(['sync_run', 'sync_status']);
   });
 
-  it('sync_run accepte un schema avec force optionnel', () => {
-    expect(tools.sync_run.schema).toHaveProperty('force');
+  it('sync_run accepte un schema avec force optionnel, sans scope', () => {
+    const props = listed.find((t) => t.name === 'sync_run')!.inputSchema.properties ?? {};
+    expect(props).toHaveProperty('force');
+    expect(props).not.toHaveProperty('scope');
   });
 
   it('sync_run retourne le SyncCycleResult sérialisé', async () => {
@@ -72,8 +105,8 @@ describe('sync MCP tools (Phase 2 Task 5)', () => {
   });
 
   it("sync_run n'expose plus scope et l'ignore avec une note s'il est passé", async () => {
-    expect(tools.sync_run.schema).not.toHaveProperty('scope');
     const r = await tools.sync_run.handler({ scope: 'exercice' });
+    expect((r as { isError?: boolean }).isError).toBeFalsy();
     const parsed = parseToolResult(r) as { status: string; note?: string };
     expect(parsed.status).toBe('ok');
     expect(parsed.note).toContain('scope');

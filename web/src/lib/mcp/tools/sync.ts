@@ -20,20 +20,24 @@ import {
 } from '@/lib/services/sync-cycle';
 
 export function registerSyncTools(server: McpServer, ctx: McpContext) {
-  server.tool(
+  server.registerTool(
     'sync_run',
-    "Lance un cycle de réconciliation avec Comptaweb (source de vérité) pour le groupe courant : aligne les écritures mirror sur CW (CW écrase les champs comptables), promeut les drafts/pending_sync matchés, passe en 'supprimee_cw' les écritures disparues de CW (dans la plage couverte), importe les écritures CW absentes, et crée des suggestions de lien pour les matches ambigus. Respecte le throttle 15 min sauf force=true ; le verrou de concurrence (60s) n'est jamais bypassé. Un cycle est BORNÉ dans le temps : si la réponse contient remaining > 0, du travail reste à traiter (drainage incomplet) — rappeler sync_run (avec force=true pour bypasser le throttle) jusqu'à obtenir remaining === 0.",
     {
-      force: z
-        .boolean()
-        .optional()
-        .describe('Override du throttle 15 min (un sync ok récent). Le verrou running < 60s reste appliqué.'),
+      description: "Lance un cycle de réconciliation avec Comptaweb (source de vérité) pour le groupe courant : aligne les écritures mirror sur CW (CW écrase les champs comptables), promeut les drafts/pending_sync matchés, passe en 'supprimee_cw' les écritures disparues de CW (dans la plage couverte), importe les écritures CW absentes, et crée des suggestions de lien pour les matches ambigus. Respecte le throttle 15 min sauf force=true ; le verrou de concurrence (60s) n'est jamais bypassé. Un cycle est BORNÉ dans le temps : si la réponse contient remaining > 0, du travail reste à traiter (drainage incomplet) — rappeler sync_run (avec force=true pour bypasser le throttle) jusqu'à obtenir remaining === 0.",
+      // looseObject : les clés inconnues (ancien `scope`) arrivent au handler
+      // au lieu d'être retirées en silence par la validation du SDK.
+      inputSchema: z.looseObject({
+        force: z
+          .boolean()
+          .optional()
+          .describe('Override du throttle 15 min (un sync ok récent). Le verrou running < 60s reste appliqué.'),
+      }),
     },
     async (args) => {
       const { force } = args;
       // `scope` n'existe plus (ADR-039) : un ancien client qui le passe encore
       // n'est pas rejeté, il est ignoré avec une note.
-      const scopeIgnored = (args as { scope?: unknown }).scope !== undefined;
+      const scopeIgnored = args.scope !== undefined;
       const result = await runSyncCycle(getDb(), ctx.groupId, {
         trigger: 'mcp' as SyncTrigger,
         force: Boolean(force),
