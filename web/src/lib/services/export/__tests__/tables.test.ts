@@ -20,7 +20,7 @@ const TOUTES_LES_TABLES_REELLES = [
   'depots_especes', 'depots_justificatifs', 'ecritures', 'error_log', 'groupes',
   'inbox_suggestion_rejets', 'invite_links', 'justificatifs', 'justificatifs_televersements',
   'login_codes',
-  'modes_paiement', 'mouvements_caisse', 'notes', 'oauth_access_tokens',
+  'modes_paiement', 'mouvements_caisse', 'notes', 'oauth_access_tokens', 'oauth_refresh_tokens',
   'oauth_authorization_codes', 'oauth_clients', 'personnes', 'referentiels_cw_exercice',
   'remboursement_ligne_justificatifs', 'remboursement_lignes', 'remboursements',
   'repartitions_unites', 'sessions', 'signatures', 'signin_attempts', 'sync_runs', 'todos',
