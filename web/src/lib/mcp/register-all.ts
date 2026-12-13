@@ -20,6 +20,7 @@ import { registerAbandonTools } from './tools/abandons';
 import { registerRemboursementTools } from './tools/remboursements';
 import { registerJustificatifTools } from './tools/justificatifs';
 import { registerInboxTools } from './tools/inbox';
+import { registerDepotsTools } from './tools/depots';
 import { registerComptawebClientTools } from './tools/comptaweb-client';
 import { registerSyncReferentielsTools } from './tools/sync-referentiels';
 import { registerSyncTools } from './tools/sync';
@@ -105,6 +106,8 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
 
   // Vague 5 — Inbox + Comptaweb interactions + Sync référentiels (9 tools)
   registerInboxTools(server, ctx);
+  // #87 : dépôts de justifs (reject, update, attach → remboursement, share).
+  registerDepotsTools(server, ctx);
   registerComptawebClientTools(server, ctx);
   registerSyncReferentielsTools(server, ctx);
 

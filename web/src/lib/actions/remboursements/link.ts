@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { getCurrentContext } from '../../context';
 import { createEcritureForRembs, setRembsEcritureLink } from '../../services/remboursement-ecriture-link';
 import { updateRemboursement } from '../../services/remboursements';
-import { applyRemboursementTransition } from '../../services/remboursement-transition';
+import { passerEnTermine as passerEnTermineService } from '../../services/remboursement-link-flow';
 import { getRemboursement } from '../../queries/remboursements';
 import { logError } from '../../log';
 import { canLinkEcriture } from './link-guard';
@@ -95,26 +95,18 @@ async function passerEnTermine(
   ctx: Awaited<ReturnType<typeof getCurrentContext>>,
   rbtId: string,
 ): Promise<void> {
-  try {
-    const transition = await applyRemboursementTransition(
-      {
-        groupId: ctx.groupId,
-        role: ctx.role,
-        userId: ctx.userId,
-        email: ctx.email,
-        name: ctx.name,
-        scopeUniteIds: ctx.scopeUniteIds,
-      },
-      rbtId,
-      'termine',
-      { clientMeta: await captureClientMeta(), appUrl: await deriveAppUrl() },
-    );
-    if (!transition.ok) {
-      logError('remboursements', 'Lien posé mais passage en terminé échoué', new Error(transition.message));
-    }
-  } catch (err) {
-    logError('remboursements', 'Lien posé mais passage en terminé échoué (exception)', err);
-  }
+  await passerEnTermineService(
+    {
+      groupId: ctx.groupId,
+      role: ctx.role,
+      userId: ctx.userId,
+      email: ctx.email,
+      name: ctx.name,
+      scopeUniteIds: ctx.scopeUniteIds,
+    },
+    rbtId,
+    { clientMeta: await captureClientMeta(), appUrl: await deriveAppUrl() },
+  );
 }
 
 export async function unlinkRemboursementFromEcriture(rbtId: string): Promise<void> {

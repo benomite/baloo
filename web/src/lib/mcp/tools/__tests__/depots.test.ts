@@ -1,0 +1,106 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { captureTools, parseToolResult } from './test-helpers';
+import { registerDepotsTools } from '../depots';
+
+const svc = vi.hoisted(() => ({
+  rejectDepot: vi.fn(async (_c: unknown, id: string, motif: string) => ({ id, statut: 'rejete', motif_rejet: motif })),
+  updateDepot: vi.fn(async (_c: unknown, id: string, input: { titre: string }) => ({ id, ...input })),
+  getDepot: vi.fn(async (_c: unknown, id: string) => ({ id, statut: 'a_traiter', submitted_by_user_id: 'u-owner' })),
+  attachDepotToRemboursement: vi.fn(async (_c: unknown, id: string) => ({ id, statut: 'rattache' })),
+  shareDepotToEcriture: vi.fn(async () => ({ copied: 2 })),
+}));
+
+vi.mock('@/lib/services/depots', () => ({
+  ...svc,
+  canEditDepot: (d: { statut: string; submitted_by_user_id: string }, a: { userId: string; isAdmin: boolean }) =>
+    d.statut === 'a_traiter' && (a.isAdmin || d.submitted_by_user_id === a.userId),
+}));
+
+type Res = { ok: boolean; error?: string; [k: string]: unknown };
+const run = async (tools: ReturnType<typeof captureTools>, name: string, input: Record<string, unknown>) =>
+  parseToolResult(await tools[name].handler(input)) as Res;
+
+describe('depots tools (#87)', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const admin = captureTools(registerDepotsTools);
+
+  it('expose les 4 tools attendus', () => {
+    expect(Object.keys(admin).sort()).toEqual([
+      'attach_depot_to_remboursement',
+      'reject_depot',
+      'share_depot_to_ecriture',
+      'update_depot',
+    ]);
+  });
+
+  it('reject_depot stocke le motif (trimé) via le service', async () => {
+    const r = await run(admin, 'reject_depot', { depot_id: 'D1', motif: '  illisible ' });
+    expect(r.ok).toBe(true);
+    expect(svc.rejectDepot).toHaveBeenCalledWith({ groupId: 'g-test' }, 'D1', 'illisible');
+  });
+
+  it('reject_depot refuse un motif vide sans appeler le service', async () => {
+    const r = await run(admin, 'reject_depot', { depot_id: 'D1', motif: '   ' });
+    expect(r).toEqual({ ok: false, error: 'Motif obligatoire.' });
+    expect(svc.rejectDepot).not.toHaveBeenCalled();
+  });
+
+  it('reject_depot : transition refusée (dépôt déjà rattaché) remonte l’erreur du service', async () => {
+    svc.rejectDepot.mockRejectedValueOnce(new Error('Dépôt déjà rattache, impossible de rejeter.'));
+    const r = await run(admin, 'reject_depot', { depot_id: 'D1', motif: 'x' });
+    expect(r).toEqual({ ok: false, error: 'Dépôt déjà rattache, impossible de rejeter.' });
+  });
+
+  it('reject_depot est refusé hors trésorier / RG', async () => {
+    const chef = captureTools(registerDepotsTools, { role: 'chef' });
+    const r = await run(chef, 'reject_depot', { depot_id: 'D1', motif: 'x' });
+    expect(r.ok).toBe(false);
+    expect(svc.rejectDepot).not.toHaveBeenCalled();
+  });
+
+  it('update_depot convertit le montant et passe les champs au service', async () => {
+    const r = await run(admin, 'update_depot', { depot_id: 'D1', titre: ' Facture ', montant: '12,50' });
+    expect(r.ok).toBe(true);
+    expect(svc.updateDepot).toHaveBeenCalledWith(
+      { groupId: 'g-test' },
+      'D1',
+      expect.objectContaining({ titre: 'Facture', amount_cents: 1250 }),
+    );
+  });
+
+  it('update_depot refuse un titre vide', async () => {
+    expect((await run(admin, 'update_depot', { depot_id: 'D1', titre: ' ' })).error).toBe('Titre obligatoire.');
+    expect(svc.updateDepot).not.toHaveBeenCalled();
+  });
+
+  it('update_depot : un non-admin ne modifie que ses propres dépôts', async () => {
+    const other = captureTools(registerDepotsTools, { role: 'chef', userId: 'u-autre' });
+    const refused = await run(other, 'update_depot', { depot_id: 'D1', titre: 'T' });
+    expect(refused).toEqual({ ok: false, error: 'Dépôt introuvable ou non modifiable.' });
+    expect(svc.updateDepot).not.toHaveBeenCalled();
+
+    const owner = captureTools(registerDepotsTools, { role: 'chef', userId: 'u-owner' });
+    expect((await run(owner, 'update_depot', { depot_id: 'D1', titre: 'T' })).ok).toBe(true);
+  });
+
+  it('attach_depot_to_remboursement : succès, refus de rôle et refus du service', async () => {
+    expect((await run(admin, 'attach_depot_to_remboursement', { depot_id: 'D1', remboursement_id: 'R1' })).ok).toBe(true);
+    expect(svc.attachDepotToRemboursement).toHaveBeenCalledWith({ groupId: 'g-test' }, 'D1', 'R1');
+
+    svc.attachDepotToRemboursement.mockRejectedValueOnce(new Error('Demande R1 clôturée (termine), impossible de rattacher.'));
+    const r = await run(admin, 'attach_depot_to_remboursement', { depot_id: 'D1', remboursement_id: 'R1' });
+    expect(r.error).toMatch(/clôturée/);
+
+    const chef = captureTools(registerDepotsTools, { role: 'chef' });
+    expect((await run(chef, 'attach_depot_to_remboursement', { depot_id: 'D1', remboursement_id: 'R1' })).ok).toBe(false);
+  });
+
+  it('share_depot_to_ecriture renvoie le nombre de justifs copiés ; refusé hors admin', async () => {
+    const r = await run(admin, 'share_depot_to_ecriture', { depot_id: 'D1', ecriture_id: 'E2' });
+    expect(r).toEqual({ ok: true, copied: 2 });
+    expect(svc.shareDepotToEcriture).toHaveBeenCalledWith({ groupId: 'g-test' }, 'D1', 'E2');
+
+    const chef = captureTools(registerDepotsTools, { role: 'chef' });
+    expect((await run(chef, 'share_depot_to_ecriture', { depot_id: 'D1', ecriture_id: 'E2' })).ok).toBe(false);
+  });
+});
