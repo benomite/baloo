@@ -112,7 +112,7 @@ export function registerInboxTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'inbox_link',
-    "Lie une écriture et un dépôt orphelin (équivalent du bouton Lier dans /inbox) : le dépôt passe « rattaché » et ses fichiers deviennent les justificatifs de l'écriture. Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie { ok: true, depot } ; erreur (isError) si le rattachement est refusé.",
+    "Lie une écriture et un dépôt orphelin (équivalent du bouton Lier dans /inbox) : le dépôt passe « rattaché » et ses fichiers deviennent les justificatifs de l'écriture. Écrit dans Baloo et envoie un email au déposeur pour le prévenir du rattachement, sauf s'il est lui-même l'auteur de l'action (best-effort : un échec d'envoi est loggé) ; aucun appel Comptaweb. Renvoie { ok: true, depot } ; erreur (isError) si le rattachement est refusé.",
     {
       ecriture_id: z.string(),
       depot_id: z.string(),
@@ -169,7 +169,7 @@ export function registerInboxTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'inbox_auto_match',
-    'Déclenche le matching auto strict (montant exact, date ±1j, unicité symétrique). Idempotent. rejected_ambiguous liste les dépôts et écritures non liés car plusieurs candidats matchent, avec leurs candidats. Écrit dans Baloo (crée les liens écriture ↔ dépôt trouvés) ; aucun appel Comptaweb. Renvoie { linked: paires créées, rejected_ambiguous: [{ depot_id | ecriture_id, candidate_*_ids }] }.',
+    'Déclenche le matching auto strict (montant exact, date ±1j, unicité symétrique). Idempotent. rejected_ambiguous liste les dépôts et écritures non liés car plusieurs candidats matchent, avec leurs candidats. Écrit dans Baloo (crée les liens écriture ↔ dépôt trouvés) et envoie un email au déposeur pour chaque lien créé (best-effort : un échec d’envoi est loggé) ; aucun appel Comptaweb. Renvoie { linked: paires créées, rejected_ambiguous: [{ depot_id | ecriture_id, candidate_*_ids }] }.',
     {},
     async () => {
       const result = await applyAutoLinks(ctx.groupId);

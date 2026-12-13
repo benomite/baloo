@@ -85,6 +85,65 @@ function toolsCallingComptaweb(): Record<string, string[]> {
   return res;
 }
 
+// --- Emails : un tool dont le chemin passe par les notifications le dit ---
+
+// Services qui envoient des emails (via demande-notifications ou email/*).
+const SERVICES_QUI_ENVOIENT =
+  /\/lib\/services\/(depots|abandon-transition|remboursement-demande|remboursement-transition|inbox-auto|demande-notifications)\.ts$/;
+
+function toolsReachingEmail(): Record<string, string[]> {
+  const res: Record<string, string[]> = {};
+  for (const f of readdirSync(TOOLS_DIR).filter((n) => n.endsWith('.ts'))) {
+    const file = join(TOOLS_DIR, f);
+    const names = new Set<string>();
+    for (const i of importsOf(file)) {
+      if (/(^|\/)email(\/.*)?$/.test(i.spec) || (i.path && SERVICES_QUI_ENVOIENT.test(i.path))) {
+        i.names.forEach((n) => names.add(n));
+      }
+    }
+    for (const b of toolBlocks(file)) {
+      const used = [...names].filter((n) => new RegExp(`\\b${n}\\b`).test(b.body));
+      if (used.length) res[b.name] = used;
+    }
+  }
+  return res;
+}
+
+// Tools qui importent un service capable d'envoyer un email, mais dont le
+// chemin n'en envoie aucun. Nom → raison.
+const NE_PREVIENT_PERSONNE: Record<string, string> = {
+  convert_remboursement_to_depot: 'convertRemboursementToDepot ne notifie personne (aucun email de refus)',
+  inbox_unlink: 'detachDepotFromEcriture ne notifie personne',
+  share_depot_to_ecriture: 'shareDepotToEcriture ne notifie personne',
+  update_depot: 'updateDepot ne notifie personne',
+  que_faire: 'importe seulement ensureDepotsSchema (création de table)',
+};
+
+describe('descriptions MCP — emails', () => {
+  const tools = captureTools((s, c) => registerAllTools(s, c));
+  const emetteurs = toolsReachingEmail();
+
+  it("l'analyse trouve bien les tools qui envoient des emails (garde-fou)", () => {
+    expect(Object.keys(emetteurs)).toEqual(
+      expect.arrayContaining(['reject_depot', 'inbox_link', 'inbox_auto_match', 'attach_depot_to_remboursement']),
+    );
+  });
+
+  it('tout tool dont le chemin envoie un email le dit, et aucun ne prétend « aucun email » ou « uniquement »', () => {
+    const manquants = Object.keys(emetteurs)
+      .filter((n) => !(n in NE_PREVIENT_PERSONNE))
+      .filter((n) => !tools[n] || !/e-?mail/i.test(tools[n].description) || /aucun e-?mail|Baloo uniquement/i.test(tools[n].description))
+      .map((n) => `${n} (utilise ${emetteurs[n].join(', ')})`);
+    expect(manquants).toEqual([]);
+  });
+
+  it('les tools qui notifient pas leur déposeur ne prétendent pas le contraire', () => {
+    for (const n of Object.keys(NE_PREVIENT_PERSONNE)) {
+      if (tools[n]) expect(tools[n].description, n).not.toMatch(/envoie (un|des) e-?mails?/i);
+    }
+  });
+});
+
 describe('descriptions MCP — appels Comptaweb', () => {
   const tools = captureTools((s, c) => registerAllTools(s, c));
   const appelants = toolsCallingComptaweb();
