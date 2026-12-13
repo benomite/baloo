@@ -56,9 +56,9 @@ describe('#62 critère 3 — modifier un mouvement de caisse', () => {
     });
 
     const r = parseToolResult(await tools.list_mouvements_caisse.handler({ limit: 50 })) as {
-      mouvements: Array<Record<string, unknown>>;
+      items: Array<Record<string, unknown>>;
     };
-    const m = r.mouvements.find((x) => x.id === 'CAI-LOCAL')!;
+    const m = r.items.find((x) => x.id === 'CAI-LOCAL')!;
     expect(m.description).toBe('Vente de gâteaux (kermesse)');
     expect(m.category_id).toBe('C1');
     expect(m.unite_id).toBe('U2');

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerCampsTools } from '../camps';
 
 const FAKE_CAMP = {
@@ -115,21 +115,21 @@ describe('camps tools (Lot 2)', () => {
 
   it('list_camps retourne un tableau JSON parsable', async () => {
     const r = await tools.list_camps.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string; name: string }>;
+    const parsed = parseItems<{ id: string; name: string }>(r);
     expect(parsed[0].id).toBe('CAMP-2026-001');
     expect(parsed[0].name).toBe('Camp été Castors 2026');
   });
 
   it('list_camps filtre par statut (passé au service + filtre local)', async () => {
     const r = await tools.list_camps.handler({ statut: 'preparation' });
-    const parsed = parseToolResult(r) as Array<{ statut: string }>;
+    const parsed = parseItems<{ statut: string }>(r);
     expect(parsed).toHaveLength(1);
     expect(parsed[0].statut).toBe('preparation');
   });
 
   it('list_camps filtre exclut les camps non correspondants', async () => {
     const r = await tools.list_camps.handler({ statut: 'cloture' });
-    const parsed = parseToolResult(r) as Array<unknown>;
+    const parsed = parseItems(r);
     expect(parsed).toHaveLength(0);
   });
 
@@ -157,18 +157,19 @@ describe('camps tools (Lot 2)', () => {
     const { updateCampStatut } = await import('@/lib/services/camps');
     vi.mocked(updateCampStatut).mockResolvedValueOnce({ ok: false, error: 'Camp introuvable.' });
     const r = await tools.update_camp.handler({ id: 'CAMP-INCONNU', statut: 'cloture' });
+    expect((r as { isError?: boolean }).isError).toBe(true);
     const txt = parseToolResult(r) as string;
-    expect(txt).toContain('Erreur');
     expect(txt).toContain('Camp introuvable');
+    expect(txt).toContain('list_camps');
   });
 
   it('list_avances_camp formate les montants', async () => {
     const r = await tools.list_avances_camp.handler({ camp_id: 'CAMP-2026-001' });
     const parsed = parseToolResult(r) as {
-      avances: Array<{ montant: string }>;
+      items: Array<{ montant: string }>;
       summary: { totalVerse: string; enCoursCount: number };
     };
-    expect(parsed.avances[0].montant).toMatch(/500,00/);
+    expect(parsed.items[0].montant).toMatch(/500,00/);
     expect(parsed.summary.totalVerse).toMatch(/500,00/);
     expect(parsed.summary.enCoursCount).toBe(1);
   });
@@ -177,6 +178,7 @@ describe('camps tools (Lot 2)', () => {
     const { listAvancesForCamp } = await import('@/lib/services/camp-avances');
     vi.mocked(listAvancesForCamp).mockResolvedValueOnce(null);
     const r = await tools.list_avances_camp.handler({ camp_id: 'CAMP-INCONNU' });
+    expect((r as { isError?: boolean }).isError).toBe(true);
     const txt = parseToolResult(r) as string;
     expect(txt).toContain('introuvable');
   });
@@ -203,8 +205,21 @@ describe('camps tools (Lot 2)', () => {
       montant: '100,00',
       mode: 'especes',
     });
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolResult(r) as string).toContain('Mode invalide');
+  });
+
+  it('create_avance_camp nomme l’argument « montant » quand il est illisible', async () => {
+    const r = await tools.create_avance_camp.handler({
+      camp_id: 'CAMP-2026-001',
+      beneficiaire: 'Jean Dupont',
+      montant: 'abc',
+      mode: 'especes',
+    });
+    expect((r as { isError?: boolean }).isError).toBe(true);
     const txt = parseToolResult(r) as string;
-    expect(txt).toContain('Erreur');
+    expect(txt).toContain('« montant »');
+    expect(txt).toContain('"abc"');
   });
 
   it('cloturer_avance_camp parse le montant rendu et confirme', async () => {
@@ -237,9 +252,8 @@ describe('camps tools (Lot 2)', () => {
     const { rouvrirAvance } = await import('@/lib/services/camp-avances');
     vi.mocked(rouvrirAvance).mockResolvedValueOnce({ ok: false, error: 'Avance non clôturée.' });
     const r = await tools.rouvrir_avance_camp.handler({ id: 'AVC-2026-001' });
-    const txt = parseToolResult(r) as string;
-    expect(txt).toContain('Erreur');
-    expect(txt).toContain('non clôturée');
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolResult(r) as string).toContain('non clôturée');
   });
 });
 
@@ -309,6 +323,7 @@ describe('bilan_camp', () => {
     const { getCampBilan } = await import('@/lib/services/camp-bilan');
     vi.mocked(getCampBilan).mockResolvedValueOnce(null);
     const r = await tools.bilan_camp.handler({ camp_id: 'CAMP-INCONNU' });
-    expect(parseToolResult(r)).toContain('Camp introuvable');
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolResult(r)).toContain('Camp CAMP-INCONNU introuvable');
   });
 });

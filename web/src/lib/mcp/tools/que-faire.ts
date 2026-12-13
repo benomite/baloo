@@ -18,7 +18,7 @@ function todayParis(): string {
 export function registerQueFaireTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'que_faire',
-    "Répond à « que dois-je faire maintenant ? » en un appel : tâches en retard et échéances proches, écritures divergentes et sync Comptaweb à relancer, remboursements et abandons en attente, dépôts de justificatifs à rattacher, brouillons à compléter (titre, catégorie, unité, justificatif), écritures sans justificatif. Classé par urgence ; renvoie les compteurs par catégorie et les premiers items, chacun avec ce qui est attendu et le tool qui le règle. Pour la suite : `offset`, ou `categorie` pour une seule catégorie.",
+    "Répond à « que dois-je faire maintenant ? » en un appel : tâches en retard et échéances proches, écritures divergentes et sync Comptaweb à relancer, remboursements et abandons en attente, dépôts de justificatifs à rattacher, brouillons à compléter (titre, catégorie, unité, justificatif), écritures sans justificatif. Classé par urgence ; renvoie les compteurs par catégorie et les premiers items, chacun avec ce qui est attendu et le tool qui le règle. Pour la suite : `offset` (limit : défaut " + QUE_FAIRE_DEFAULT_LIMIT + ", max 100), ou `categorie` pour une seule catégorie ; Renvoie { date, resume, total, compteurs, items, suite } (`suite` dit comment voir la suite) ; ce n'est PAS l'enveloppe { items, has_more } des list_*. Calculé à cet appel sur la base Baloo (l'état de la sync vient du dernier sync_run) ; n'appelle pas Comptaweb et n'écrit rien ; lecture seule.",
     {
       categorie: z
         .enum(QUE_FAIRE_CATEGORIES)

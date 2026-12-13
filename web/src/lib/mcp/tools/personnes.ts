@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError } from '../errors';
+import { PAGING_SHAPE, paginate, listResult, docListe } from '../paging';
 import {
   listPersonnes,
   createPersonne,
@@ -14,11 +16,12 @@ const STATUT_ENUM = z.enum(['actif', 'ancien', 'inactif']);
 export function registerPersonneTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'list_personnes',
-    "Liste l'annuaire du groupe (trésoriers, secrétaires, chefs, parents, bénévoles...). Filtres optionnels.",
+    `Liste l'annuaire du groupe (trésoriers, secrétaires, chefs, parents, bénévoles...) : chaque item est une fiche personne (id, prénom, nom, email, téléphone, rôle, unité, statut, dates de mandat, notes). Filtres optionnels : statut (par défaut seules les personnes 'actif' sont listées ; passer 'ancien' ou 'inactif' pour les autres), role, unite_id. ${docListe()}`,
     {
       statut: STATUT_ENUM.optional(),
       role: z.string().optional().describe("Filtre par role_groupe (ex: 'co-rg', 'chef_unite')"),
       unite_id: z.string().optional(),
+      ...PAGING_SHAPE,
     },
     async (params) => {
       const rows = await listPersonnes(
@@ -29,13 +32,13 @@ export function registerPersonneTools(server: McpServer, ctx: McpContext) {
           unite_id: params.unite_id,
         },
       );
-      return { content: [{ type: 'text' as const, text: JSON.stringify(rows, null, 2) }] };
+      return listResult(paginate(rows, params));
     },
   );
 
   server.tool(
     'create_personne',
-    "Ajoute une personne à l'annuaire du groupe.",
+    "Ajoute une personne à l'annuaire du groupe (écriture dans Baloo uniquement, aucun appel Comptaweb). Renvoie un texte de confirmation avec l'id créé.",
     {
       prenom: z.string().min(1),
       nom: z.string().optional(),
@@ -73,7 +76,7 @@ export function registerPersonneTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_personne',
-    "Met à jour une personne existante. Pour clore un mandat, renseigner jusqu_a et/ou passer statut à 'ancien'.",
+    "Met à jour une personne existante (écriture dans Baloo uniquement, aucun appel Comptaweb) ; seuls les champs fournis changent (null = effacer). Pour clore un mandat, renseigner jusqu_a et/ou passer statut à 'ancien'. Renvoie un texte de confirmation ; erreur si l'id est inconnu (cf. list_personnes).",
     {
       id: z.string(),
       prenom: z.string().optional(),
@@ -91,7 +94,7 @@ export function registerPersonneTools(server: McpServer, ctx: McpContext) {
       const { id, ...patch } = params;
       const updated = await updatePersonne({ groupId: ctx.groupId }, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Personne ${id} introuvable.` }] };
+        return notFoundError('Personne', id, 'list_personnes');
       }
       return { content: [{ type: 'text' as const, text: `Personne ${id} mise à jour.` }] };
     },

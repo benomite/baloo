@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerRemboursementTools } from '../remboursements';
 
 const FAKE = {
@@ -65,7 +65,7 @@ describe('remboursements tools (Vague 3 + parité MCP)', () => {
 
   it('list_remboursements formate le montant', async () => {
     const r = await tools.list_remboursements.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string; montant: string }>;
+    const parsed = parseItems<{ id: string; montant: string }>(r);
     expect(parsed[0].id).toBe('RBT-2026-001');
     expect(parsed[0].montant).toMatch(/32,00/);
   });
@@ -98,8 +98,7 @@ describe('remboursements tools (Vague 3 + parité MCP)', () => {
       id: 'RBT-2026-001',
       target_status: 'valide_tresorier',
     });
-    const parsed = parseToolResult(r) as { ok: boolean; reason: string };
-    expect(parsed.ok).toBe(false);
-    expect(parsed.reason).toBe('wrong_role');
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolResult(r) as string).toContain('Action réservée aux rôles : tresorier / RG.');
   });
 });

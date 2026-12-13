@@ -55,15 +55,17 @@ describe('caisse tools (Vague 3)', () => {
 
   it('list_mouvements_caisse formate les montants', async () => {
     const r = await tools.list_mouvements_caisse.handler({});
-    const parsed = parseToolResult(r) as { solde_caisse: string; mouvements: Array<{ montant: string }> };
+    const parsed = parseToolResult(r) as { solde_caisse: string; items: Array<{ montant: string }> };
     expect(parsed.solde_caisse).toMatch(/50,00/);
-    expect(parsed.mouvements[0].montant).toMatch(/15,00/);
+    expect(parsed.items[0].montant).toMatch(/15,00/);
   });
 
-  it('cw_list_caisses renvoie un objet caisses', async () => {
+  it('cw_list_caisses renvoie l’enveloppe, marquée « Comptaweb en direct »', async () => {
     const r = await tools.cw_list_caisses.handler({});
-    const parsed = parseToolResult(r) as { caisses: unknown[] };
-    expect(parsed.caisses).toHaveLength(1);
+    const parsed = parseToolResult(r) as { items: unknown[]; source: string; total: number };
+    expect(parsed.items).toHaveLength(1);
+    expect(parsed.total).toBe(1);
+    expect(parsed.source).toBe('comptaweb_live');
   });
 
   it('cw_sync_caisse renvoie les stats + soldes formatés', async () => {

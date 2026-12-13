@@ -29,6 +29,19 @@ export function captureTools(
     ) {
       tools[name] = { name, description, schema, handler };
     },
+    // Forme `registerTool(name, { description, inputSchema }, handler)` (ex. sync_run).
+    registerTool(
+      name: string,
+      config: { description?: string; inputSchema?: unknown },
+      handler: (input?: Record<string, unknown>) => Promise<unknown>,
+    ) {
+      tools[name] = {
+        name,
+        description: config.description ?? '',
+        schema: (config.inputSchema ?? {}) as Record<string, unknown>,
+        handler,
+      };
+    },
   } as unknown as McpServer;
 
   const fullCtx: McpContext = {
@@ -43,6 +56,27 @@ export function captureTools(
 
   register(mockServer, fullCtx);
   return tools;
+}
+
+// Enveloppe commune des tools `list_*` (#132) : items, total, limit, offset, has_more, source.
+export interface ListEnvelopeResult<T = unknown> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  source: 'baloo' | 'comptaweb_copy' | 'comptaweb_live';
+  last_sync_at?: string | null;
+  [extra: string]: unknown;
+}
+
+export function parseEnvelope<T = unknown>(result: unknown): ListEnvelopeResult<T> {
+  return parseToolResult(result) as ListEnvelopeResult<T>;
+}
+
+// Les éléments d'une liste, sans l'enveloppe.
+export function parseItems<T = unknown>(result: unknown): T[] {
+  return parseEnvelope<T>(result).items;
 }
 
 // Parse le JSON renvoyé par un tool (content: [{ type: 'text', text: '<json>' }])

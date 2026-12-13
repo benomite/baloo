@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerNoteTools } from '../notes';
 
 const FAKE = {
@@ -35,7 +35,7 @@ describe('notes tools (Vague 2)', () => {
 
   it('list_notes retourne un JSON parsable', async () => {
     const r = await tools.list_notes.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string }>;
+    const parsed = parseItems<{ id: string }>(r);
     expect(parsed[0].id).toBe('note-asso-rg');
   });
 

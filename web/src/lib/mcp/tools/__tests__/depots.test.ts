@@ -32,6 +32,13 @@ type Res = { ok: boolean; error?: string; [k: string]: unknown };
 const run = async (tools: ReturnType<typeof captureTools>, name: string, input: Record<string, unknown>) =>
   parseToolResult(await tools[name].handler(input)) as Res;
 
+// Échec = résultat MCP `isError: true` + message texte (#131).
+const fail = async (tools: ReturnType<typeof captureTools>, name: string, input: Record<string, unknown>) => {
+  const r = (await tools[name].handler(input)) as { isError?: boolean; content: Array<{ text: string }> };
+  expect(r.isError).toBe(true);
+  return r.content[0].text;
+};
+
 describe('depots tools (#87)', () => {
   beforeEach(() => vi.clearAllMocks());
   const admin = captureTools(registerDepotsTools);
@@ -53,21 +60,21 @@ describe('depots tools (#87)', () => {
   });
 
   it('reject_depot refuse un motif vide sans appeler le service', async () => {
-    const r = await run(admin, 'reject_depot', { depot_id: 'D1', motif: '   ' });
-    expect(r).toEqual({ ok: false, error: 'Motif obligatoire.' });
+    const txt = await fail(admin, 'reject_depot', { depot_id: 'D1', motif: '   ' });
+    expect(txt).toContain('« motif »');
+    expect(txt).toContain('attendu');
     expect(svc.rejectDepot).not.toHaveBeenCalled();
   });
 
   it('reject_depot : transition refusée (dépôt déjà rattaché) remonte l’erreur du service', async () => {
     svc.rejectDepot.mockRejectedValueOnce(new Error('Dépôt déjà rattache, impossible de rejeter.'));
-    const r = await run(admin, 'reject_depot', { depot_id: 'D1', motif: 'x' });
-    expect(r).toEqual({ ok: false, error: 'Dépôt déjà rattache, impossible de rejeter.' });
+    const txt = await fail(admin, 'reject_depot', { depot_id: 'D1', motif: 'x' });
+    expect(txt).toContain('Dépôt déjà rattache, impossible de rejeter.');
   });
 
   it('reject_depot est refusé hors trésorier / RG', async () => {
     const chef = captureTools(registerDepotsTools, { role: 'chef' });
-    const r = await run(chef, 'reject_depot', { depot_id: 'D1', motif: 'x' });
-    expect(r.ok).toBe(false);
+    expect(await fail(chef, 'reject_depot', { depot_id: 'D1', motif: 'x' })).toContain('Accès refusé');
     expect(svc.rejectDepot).not.toHaveBeenCalled();
   });
 
@@ -82,14 +89,15 @@ describe('depots tools (#87)', () => {
   });
 
   it('update_depot refuse un titre vide', async () => {
-    expect((await run(admin, 'update_depot', { depot_id: 'D1', titre: ' ' })).error).toBe('Titre obligatoire.');
+    expect(await fail(admin, 'update_depot', { depot_id: 'D1', titre: ' ' })).toContain('« titre »');
     expect(svc.updateDepot).not.toHaveBeenCalled();
   });
 
   it('update_depot : un non-admin ne modifie que ses propres dépôts', async () => {
     const other = captureTools(registerDepotsTools, { role: 'chef', userId: 'u-autre' });
-    const refused = await run(other, 'update_depot', { depot_id: 'D1', titre: 'T' });
-    expect(refused).toEqual({ ok: false, error: 'Dépôt introuvable ou non modifiable.' });
+    expect(await fail(other, 'update_depot', { depot_id: 'D1', titre: 'T' })).toContain(
+      'Dépôt introuvable ou non modifiable.',
+    );
     expect(svc.updateDepot).not.toHaveBeenCalled();
 
     const owner = captureTools(registerDepotsTools, { role: 'chef', userId: 'u-owner' });
@@ -145,11 +153,11 @@ describe('depots tools (#87)', () => {
     );
 
     svc.attachDepotToRemboursement.mockRejectedValueOnce(new Error('Demande R1 clôturée (termine), impossible de rattacher.'));
-    const r = await run(admin, 'attach_depot_to_remboursement', { depot_id: 'D1', remboursement_id: 'R1' });
-    expect(r.error).toMatch(/clôturée/);
+    const txt = await fail(admin, 'attach_depot_to_remboursement', { depot_id: 'D1', remboursement_id: 'R1' });
+    expect(txt).toMatch(/clôturée/);
 
     const chef = captureTools(registerDepotsTools, { role: 'chef' });
-    expect((await run(chef, 'attach_depot_to_remboursement', { depot_id: 'D1', remboursement_id: 'R1' })).ok).toBe(false);
+    await fail(chef, 'attach_depot_to_remboursement', { depot_id: 'D1', remboursement_id: 'R1' });
   });
 
   it('share_depot_to_ecriture renvoie le nombre de justifs copiés ; refusé hors admin', async () => {
@@ -158,6 +166,6 @@ describe('depots tools (#87)', () => {
     expect(svc.shareDepotToEcriture).toHaveBeenCalledWith({ groupId: 'g-test' }, 'D1', 'E2');
 
     const chef = captureTools(registerDepotsTools, { role: 'chef' });
-    expect((await run(chef, 'share_depot_to_ecriture', { depot_id: 'D1', ecriture_id: 'E2' })).ok).toBe(false);
+    await fail(chef, 'share_depot_to_ecriture', { depot_id: 'D1', ecriture_id: 'E2' });
   });
 });

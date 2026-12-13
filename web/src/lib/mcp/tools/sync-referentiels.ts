@@ -43,7 +43,7 @@ function formatReport(r: SyncReferentielsTousExercicesReport): string {
 export function registerSyncReferentielsTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'cw_sync_referentiels',
-    "Synchronise les référentiels Comptaweb (branches/projets → unites, natures → categories, activités → activites, modes de transaction → modes_paiement, cartes CB + procurement → cartes) sur chaque exercice actif. Comptaweb renumérote unités et activités à chaque exercice : leurs IDs sont tenus par exercice, l'unité locale restant unique (rattachée par nom). Additif : ajoute les entrées manquantes, signale les orphelines. Ne supprime jamais.",
+    "Synchronise les référentiels Comptaweb (branches/projets → unites, natures → categories, activités → activites, modes de transaction → modes_paiement, cartes CB + procurement → cartes) sur chaque exercice actif. Comptaweb renumérote unités et activités à chaque exercice : leurs IDs sont tenus par exercice, l'unité locale restant unique (rattachée par nom). Additif : ajoute les entrées manquantes, signale les orphelines. Ne supprime jamais. APPELLE Comptaweb en direct (login + lecture des référentiels de chaque exercice, lent) et écrit dans Baloo ; n'écrit rien dans Comptaweb. Renvoie un compte rendu texte : exercices traités puis, par référentiel, entrées ajoutées / mappées / inchangées / orphelines ; erreur « Sync échouée : … » si Comptaweb est injoignable.",
     {},
     async () => {
       try {

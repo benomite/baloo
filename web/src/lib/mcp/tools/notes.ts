@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError } from '../errors';
+import { PAGING_SHAPE, paginate, listResult, docListe } from '../paging';
 import { listNotes, createNote, updateNote, deleteNote } from '@/lib/services/notes';
 
 export function registerNoteTools(server: McpServer, ctx: McpContext) {
@@ -8,23 +10,24 @@ export function registerNoteTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'list_notes',
-    'Liste les notes libres du groupe (mémoire LLM structurée : asso, finances, comptes, outils, incidents...).',
+    `Liste les notes libres du groupe (mémoire LLM structurée : asso, finances, comptes, outils, incidents...) : id, user_id, topic, title, content_md, dates. Toutes les notes du groupe, triées par thème ; filtres topic et user_only (seulement les tiennes). ${docListe()}`,
     {
       topic: z.string().optional().describe("Filtre par thème (ex: 'comptes', 'asso', 'finances')"),
       user_only: z.boolean().optional().describe('Si vrai, ne renvoie que les notes appartenant au user courant'),
+      ...PAGING_SHAPE,
     },
     async (params) => {
       const rows = await listNotes(noteCtx, {
         topic: params.topic,
         user_only: params.user_only,
       });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(rows, null, 2) }] };
+      return listResult(paginate(rows, params));
     },
   );
 
   server.tool(
     'create_note',
-    'Crée une note libre (markdown). Utile pour consigner du contexte, des décisions, des incidents.',
+    'Crée une note libre (markdown) dans Baloo (aucun appel Comptaweb). Utile pour consigner du contexte, des décisions, des incidents. Renvoie un texte de confirmation avec l\'id de la note.',
     {
       topic: z.string().describe("Thème (ex: 'asso', 'finances', 'comptes', 'outils', 'incidents')"),
       title: z.string().optional(),
@@ -44,7 +47,7 @@ export function registerNoteTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_note',
-    'Met à jour une note existante (titre, contenu, topic).',
+    "Met à jour une note existante (titre, contenu, topic) dans Baloo ; seuls les champs fournis changent. Renvoie un texte de confirmation ; erreur si l'id est inconnu (cf. list_notes).",
     {
       id: z.string(),
       topic: z.string().optional(),
@@ -55,7 +58,7 @@ export function registerNoteTools(server: McpServer, ctx: McpContext) {
       const { id, ...patch } = params;
       const updated = await updateNote(noteCtx, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Note ${id} introuvable.` }] };
+        return notFoundError('Note', id, 'list_notes');
       }
       return { content: [{ type: 'text' as const, text: `Note ${id} mise à jour.` }] };
     },
@@ -67,12 +70,12 @@ export function registerNoteTools(server: McpServer, ctx: McpContext) {
   // parcimonie".
   server.tool(
     'delete_note',
-    'Supprime une note. Utiliser avec parcimonie — préférer update_note pour marquer une info obsolète.',
+    "Supprime DÉFINITIVEMENT une note de la base Baloo (irréversible ; aucun appel Comptaweb). Utiliser avec parcimonie — préférer update_note pour marquer une info obsolète. Renvoie un texte de confirmation ; erreur si l'id est inconnu (cf. list_notes).",
     { id: z.string() },
     async ({ id }) => {
       const deleted = await deleteNote(noteCtx, id);
       if (!deleted) {
-        return { content: [{ type: 'text' as const, text: `Note ${id} introuvable.` }] };
+        return notFoundError('Note', id, 'list_notes');
       }
       return { content: [{ type: 'text' as const, text: `Note ${id} supprimée.` }] };
     },

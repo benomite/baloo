@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpContext } from '../auth';
+import { PAGING_SHAPE, paginate, listResult, docListe } from '../paging';
 import {
   withAutoReLogin,
   listRapprochementBancaire,
@@ -18,54 +19,49 @@ export function registerComptawebClientTools(server: McpServer, _ctx: McpContext
 
   server.tool(
     'cw_list_rapprochement_bancaire',
-    "Lit la page de rapprochement bancaire de Comptaweb et renvoie les écritures comptables non rapprochées et les écritures bancaires non rapprochées (avec leurs sous-lignes DSP2). Nécessite un cookie de session valide côté serveur webapp.",
-    {},
-    async () => {
+    `Lit la page de rapprochement bancaire de Comptaweb et renvoie les écritures comptables non rapprochées et les écritures bancaires non rapprochées (avec leurs sous-lignes DSP2). Se reconnecte automatiquement à Comptaweb si la session a expiré ; erreur si Comptaweb est injoignable. Lecture seule, n'écrit rien. Items = les écritures bancaires (id, date_operation, intitule, montant, sous_lignes) ; à côté : compte { id, libelle }, ecritures_comptables_non_rapprochees (id, date_ecriture, type, intitule, devise, montant, numero_piece, mode_transaction, tiers), ecritures_comptables_total, ecritures_comptables_has_more — la même fenêtre limit / offset s'applique aux deux listes. ${docListe('comptaweb_live')}`,
+    { ...PAGING_SHAPE },
+    async ({ limit, offset }) => {
       const data = await withAutoReLogin((cfg) => listRapprochementBancaire(cfg));
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: JSON.stringify(
-              {
-                compte: { id: data.idCompte, libelle: data.libelleCompte },
-                ecritures_comptables_non_rapprochees: data.ecrituresComptables.map((e) => ({
-                  id: e.id,
-                  date_ecriture: e.dateEcriture,
-                  type: e.type,
-                  intitule: e.intitule,
-                  devise: e.devise,
-                  montant: formatAmount(e.montantCentimes),
-                  montant_centimes: e.montantCentimes,
-                  numero_piece: e.numeroPiece,
-                  mode_transaction: e.modeTransaction,
-                  tiers: e.tiers,
-                })),
-                ecritures_bancaires_non_rapprochees: data.ecrituresBancaires.map((e) => ({
-                  id: e.id,
-                  date_operation: e.dateOperation,
-                  intitule: e.intitule,
-                  montant: formatAmount(e.montantCentimes),
-                  montant_centimes: e.montantCentimes,
-                  sous_lignes: e.sousLignes.map((sl) => ({
-                    montant: formatAmount(sl.montantCentimes),
-                    montant_centimes: sl.montantCentimes,
-                    commercant: sl.commercant,
-                  })),
-                })),
-              },
-              null,
-              2,
-            ),
-          },
-        ],
-      };
+      const comptables = data.ecrituresComptables.map((e) => ({
+        id: e.id,
+        date_ecriture: e.dateEcriture,
+        type: e.type,
+        intitule: e.intitule,
+        devise: e.devise,
+        montant: formatAmount(e.montantCentimes),
+        montant_centimes: e.montantCentimes,
+        numero_piece: e.numeroPiece,
+        mode_transaction: e.modeTransaction,
+        tiers: e.tiers,
+      }));
+      const bancaires = data.ecrituresBancaires.map((e) => ({
+        id: e.id,
+        date_operation: e.dateOperation,
+        intitule: e.intitule,
+        montant: formatAmount(e.montantCentimes),
+        montant_centimes: e.montantCentimes,
+        sous_lignes: e.sousLignes.map((sl) => ({
+          montant: formatAmount(sl.montantCentimes),
+          montant_centimes: sl.montantCentimes,
+          commercant: sl.commercant,
+        })),
+      }));
+      // Enveloppe (items, total, limit, offset, has_more) sur les lignes bancaires ;
+      // les écritures comptables non rapprochées sont paginées avec la même fenêtre.
+      const comptablesPage = paginate(comptables, { limit, offset }, { source: 'comptaweb_live' });
+      return listResult(paginate(bancaires, { limit, offset }, { source: 'comptaweb_live' }), {
+        compte: { id: data.idCompte, libelle: data.libelleCompte },
+        ecritures_comptables_non_rapprochees: comptablesPage.items,
+        ecritures_comptables_total: comptablesPage.total,
+        ecritures_comptables_has_more: comptablesPage.has_more,
+      });
     },
   );
 
   server.tool(
     'cw_referentiels_creer_ecriture',
-    "Renvoie les référentiels nécessaires pour créer une écriture dans Comptaweb (devises, modes de transaction, comptes, tiers, natures, activités, branches). Utile en lecture seule pour debug ou pour connaître les IDs de ventilation.",
+    "Renvoie les référentiels nécessaires pour créer une écriture dans Comptaweb (devises, modes de transaction, comptes, tiers, natures, activités, branches). Utile en lecture seule pour debug ou pour connaître les IDs de ventilation. Lu EN DIRECT dans Comptaweb à chaque appel (login + lecture du formulaire de création, lent), non paginé, sans aucune écriture ; erreur si Comptaweb est injoignable. Renvoie un JSON avec une clé par référentiel (depenserecette, devise, modetransaction, comptebancaire, chequier, cartebancaire, carteprocurement, caisse, tierscateg, tiersstructure, nature, activite, brancheprojet).",
     {},
     async () => {
       const refs = await withAutoReLogin((cfg) => fetchReferentielsCreer(cfg));

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerCarteTools } from '../cartes';
 
 const FAKE = {
@@ -27,7 +27,7 @@ describe('cartes tools (Vague 2)', () => {
 
   it('list_cartes retourne un JSON parsable', async () => {
     const r = await tools.list_cartes.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string }>;
+    const parsed = parseItems<{ id: string }>(r);
     expect(parsed[0].id).toBe('carte-cb-leblanc');
   });
 

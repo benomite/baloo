@@ -20,27 +20,44 @@ import {
 } from '@/lib/services/sync-cycle';
 
 export function registerSyncTools(server: McpServer, ctx: McpContext) {
-  server.tool(
+  server.registerTool(
     'sync_run',
-    "Lance un cycle de réconciliation avec Comptaweb (source de vérité) pour le groupe courant : aligne les écritures mirror sur CW (CW écrase les champs comptables), promeut les drafts/pending_sync matchés, passe en 'supprimee_cw' les écritures disparues de CW (dans la plage couverte), importe les écritures CW absentes, et crée des suggestions de lien pour les matches ambigus. scope='recent' (défaut, écritures récentes) ou 'exercice' (tout l'exercice, plus lourd). Respecte le throttle 15 min sauf force=true ; le verrou de concurrence (60s) n'est jamais bypassé. Un cycle est BORNÉ dans le temps : si la réponse contient remaining > 0, du travail reste à traiter (drainage incomplet) — rappeler sync_run (avec force=true pour bypasser le throttle) jusqu'à obtenir remaining === 0.",
     {
-      force: z
-        .boolean()
-        .optional()
-        .describe('Override du throttle 15 min (un sync ok récent). Le verrou running < 60s reste appliqué.'),
-      scope: z
-        .enum(['recent', 'exercice'])
-        .optional()
-        .describe("Sans effet depuis ADR-039 : un cycle couvre toujours l'exercice complet de chaque exercice actif. Paramètre conservé pour compatibilité."),
+      description: "Lance un cycle de réconciliation avec Comptaweb (source de vérité) pour le groupe courant : aligne les écritures mirror sur CW (CW écrase les champs comptables), promeut les drafts/pending_sync matchés, passe en 'supprimee_cw' les écritures disparues de CW (dans la plage couverte), importe les écritures CW absentes, et crée des suggestions de lien pour les matches ambigus. Respecte le throttle 15 min sauf force=true ; le verrou de concurrence (60s) n'est jamais bypassé. Un cycle est BORNÉ dans le temps : si la réponse contient remaining > 0, du travail reste à traiter (drainage incomplet) — rappeler sync_run (avec force=true pour bypasser le throttle) jusqu'à obtenir remaining === 0. APPELLE Comptaweb en direct (login + lecture des écritures et des pages détail, plusieurs secondes) et ÉCRIT dans Baloo (écritures, suggestions de lien, caisse) ; n'écrit rien dans Comptaweb. Renvoie le compte rendu JSON du cycle : sync_run_id, status, compteurs (promoted_to_mirror, new_drafts, updated_drafts, divergent_detected, updated_mirror, supprimee_cw_detected, imported_from_cw, link_suggestions_created, detail_fetches), remaining, exercices, caisse, duration_ms ; si le cycle est sauté, skipped_reason dit pourquoi (throttle, verrou) ; erreur (isError) si status = 'failed' (error_message).",
+      // looseObject : les clés inconnues (ancien `scope`) arrivent au handler
+      // au lieu d'être retirées en silence par la validation du SDK.
+      inputSchema: z.looseObject({
+        force: z
+          .boolean()
+          .optional()
+          .describe('Override du throttle 15 min (un sync ok récent). Le verrou running < 60s reste appliqué.'),
+      }),
     },
-    async ({ force, scope }) => {
+    async (args) => {
+      const { force } = args;
+      // `scope` n'existe plus (ADR-039) : un ancien client qui le passe encore
+      // n'est pas rejeté, il est ignoré avec une note.
+      const scopeIgnored = args.scope !== undefined;
       const result = await runSyncCycle(getDb(), ctx.groupId, {
         trigger: 'mcp' as SyncTrigger,
         force: Boolean(force),
-        scope: scope ?? 'recent',
       });
       return {
-        content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify(
+              scopeIgnored
+                ? {
+                    ...result,
+                    note: "Le paramètre scope n'existe plus et a été ignoré : un cycle couvre toujours l'exercice complet de chaque exercice actif.",
+                  }
+                : result,
+              null,
+              2,
+            ),
+          },
+        ],
         isError: result.status === 'failed',
       };
     },
@@ -48,7 +65,7 @@ export function registerSyncTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'sync_status',
-    "Retourne l'état de la sync Comptaweb pour le groupe courant : dernier run (id, status, started_at, finished_at, counts, dont remaining : nombre d'écritures encore à enrichir depuis ce run), si un run est en cours, si les données sont stales (>15 min) et jusqu'à quand le throttle bloque les nouveaux sync. Si last_run.remaining > 0, relancer sync_run (force=true) pour continuer le drainage.",
+    "Retourne l'état de la sync Comptaweb pour le groupe courant : dernier run (id, status, started_at, finished_at, counts, dont remaining : nombre d'écritures encore à enrichir depuis ce run), si un run est en cours, si les données sont stales (>15 min) et jusqu'à quand le throttle bloque les nouveaux sync. Si last_run.remaining > 0, relancer sync_run (force=true) pour continuer le drainage. Lit seulement l'historique des sync dans Baloo (donnée locale, à jour à l'appel) : n'appelle pas Comptaweb et ne lance aucune sync.",
     {},
     async () => {
       const status = await getSyncStatus(getDb(), ctx.groupId);

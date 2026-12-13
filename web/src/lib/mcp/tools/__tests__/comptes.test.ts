@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { captureTools, parseToolResult } from './test-helpers';
+import { captureTools, parseToolResult, parseItems } from './test-helpers';
 import { registerCompteTools } from '../comptes';
 
 const FAKE = {
@@ -42,7 +42,7 @@ describe('comptes tools (Vague 2)', () => {
 
   it('list_comptes_bancaires retourne un JSON parsable', async () => {
     const r = await tools.list_comptes_bancaires.handler({});
-    const parsed = parseToolResult(r) as Array<{ id: string }>;
+    const parsed = parseItems<{ id: string }>(r);
     expect(parsed[0].id).toBe('cpt-bnp');
   });
 

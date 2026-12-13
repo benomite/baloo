@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { forbiddenError, invalidArgError, notFoundError, serviceError, toolError } from '../errors';
+import { PAGING_SHAPE, FETCH_ALL, paginate, listResult, docListe } from '../paging';
 import {
   listAbandons,
   updateAbandon,
@@ -66,17 +68,17 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'list_abandons',
-    "Liste les abandons de frais (dépenses non remboursées, don à l'asso).",
+    `Liste les abandons de frais (dépenses non remboursées, don à l'asso) : id, donateur, email, amount_cents + \`montant\`, date_depense, nature, unité, année fiscale, statut, CERFA émis, notes. Filtres annee_fiscale, donateur, status. ${docListe()}`,
     {
       annee_fiscale: z.string().optional().describe('Filtrer par année fiscale (ex: "2025")'),
       donateur: z.string().optional(),
       status: ABANDON_STATUS.optional(),
-      limit: z.number().int().min(1).max(500).default(50),
+      ...PAGING_SHAPE,
     },
-    async (params) => {
-      const rows = await listAbandons(abandonCtx, params);
-      const result = rows.map((r) => ({ ...r, montant: formatAmount(r.amount_cents) }));
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+    async ({ limit, offset, ...filters }) => {
+      const rows = await listAbandons(abandonCtx, { ...filters, limit: FETCH_ALL });
+      const items = rows.map((r) => ({ ...r, montant: formatAmount(r.amount_cents) }));
+      return listResult(paginate(items, { limit, offset }));
     },
   );
 
@@ -88,7 +90,10 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
       "(attestation obligatoire) ; rien à télécharger ni à scanner. L'année fiscale suit la date, les",
       'trésoriers sont prévenus (sauf toi). La déclaration appartient au compte du groupe qui porte l’email du',
       "donateur (elle apparaît dans ses « Mes demandes ») ; sans email ou sans compte, elle t'appartient.",
-      'Justificatifs facultatifs, en base64 (au-delà d’environ 4 Mo, dépose-les via l’app).',
+      'Justificatifs facultatifs, en base64 (au-delà d’environ 4 Mo, dépose-les via l’app) : un fichier qui ne peut pas',
+      'être attaché après la création est seulement consigné dans les logs serveur, pas signalé dans la réponse (vérifier',
+      "avec list_justificatifs(entity_type='abandon', entity_id=<id>)). Écrit dans Baloo, envoie un email aux trésoriers ;",
+      'aucun appel Comptaweb. Renvoie l’abandon créé en JSON (id, statut, `montant`, `proprietaire`).',
     ].join(' '),
     {
       attestation: ATTESTATION_PARAM,
@@ -104,8 +109,12 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
     },
     async (params) => {
       const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
-      if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) return text('Action non autorisée pour ton rôle.');
-      if (params.attestation !== true) return text(new AbandonAttestationError().message);
+      if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) {
+        return forbiddenError('déclarer un abandon de frais', 'aux rôles qui peuvent déposer une demande');
+      }
+      if (params.attestation !== true) {
+        return invalidArgError('attestation', 'true, donné par le donateur lui-même (ne jamais le cocher à sa place)');
+      }
 
       let amount_cents: number;
       let unite_id: string | null;
@@ -118,7 +127,10 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           validateJustifAttachment({ filename: f.filename, size: f.content.length, mime_type: f.mime_type });
         }
       } catch (err) {
-        return text(err instanceof Error ? err.message : String(err));
+        return serviceError(
+          err,
+          'Vérifie montant (format "42,50"), unite_id (list_unites) et les justificatifs (nom avec extension, ≤ 4 Mo).',
+        );
       }
 
       const prenom = params.prenom.trim();
@@ -146,7 +158,9 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           ctx.clientMeta,
         );
       } catch (err) {
-        if (err instanceof AbandonAttestationError) return text(err.message);
+        if (err instanceof AbandonAttestationError) {
+          return invalidArgError('attestation', 'true, donné par le donateur lui-même');
+        }
         throw err;
       }
 
@@ -181,7 +195,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'transition_abandon',
-    'Change le statut d’un abandon de frais en appliquant les règles de workflow. Statuts possibles : valide, envoye_national, refuse. La validation (valide) signe électroniquement la feuille au nom du trésorier / RG et la régénère, comme dans l’app ; le demandeur est prévenu par email de chaque décision. Pour changer le statut, utilisez ce tool plutôt que `update_abandon`.',
+    'Change le statut d’un abandon de frais en appliquant les règles de workflow. Statuts possibles : valide, envoye_national, refuse. La validation (valide) signe électroniquement la feuille au nom du trésorier / RG et la régénère, comme dans l’app ; le demandeur est prévenu par email de chaque décision. Pour changer le statut, utilisez ce tool plutôt que `update_abandon`. Écrit dans Baloo (statut, signature, feuille) et envoie un email au demandeur (sauf s’il est l’auteur de la décision ; best-effort : un échec d’envoi est loggé) ; aucun appel Comptaweb. Renvoie le résultat de la transition en JSON ; erreur (isError) avec le motif si la transition est refusée (rôle, statut actuel).',
     {
       id: z.string().describe("ID de l'abandon (ex: ABF-2026-001)"),
       target_status: z.enum(['valide', 'envoye_national', 'refuse'] as const).describe('Statut cible'),
@@ -206,6 +220,12 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
         { ...opts, clientMeta: ctx.clientMeta },
       );
 
+      if (!result.ok) {
+        return toolError(
+          result.message,
+          'Vérifie le statut actuel avec list_abandons et le rôle (trésorier / RG), puis relance.',
+        );
+      }
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };
@@ -214,7 +234,7 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_abandon',
-    'Met à jour un abandon de frais. Champs métier (donateur, montant, date, nature, unité) : modifiables uniquement tant que la demande est `a_traiter`, par le demandeur ou un trésorier/RG — l’année fiscale suit la date ; les signatures précédentes deviennent périmées et le donateur re-signe (attestation requise), comme dans l’app. Notes et métadonnées (CERFA émis, envoi national, motif refus) : à tout moment. Pour changer le statut, utilisez `transition_abandon`. Pas d’ajout de pièce via MCP (upload UI uniquement).',
+    'Met à jour un abandon de frais. Champs métier (donateur, montant, date, nature, unité) : modifiables uniquement tant que la demande est `a_traiter`, par le demandeur ou un trésorier/RG — l’année fiscale suit la date ; les signatures précédentes deviennent périmées et le donateur re-signe (attestation requise), comme dans l’app. Notes et métadonnées (CERFA émis, envoi national, motif refus) : à tout moment. Pour changer le statut, utilisez `transition_abandon`. Pas d’ajout de pièce via MCP (upload UI uniquement). Écrit dans Baloo ; quand `cerfa_emis` passe à vrai, le demandeur est prévenu par email (sauf s’il est l’auteur de l’action ; best-effort) ; aucun appel Comptaweb. Renvoie l’abandon mis à jour en JSON (avec `montant`) ; erreur (isError) si l’id est inconnu, le statut n’est plus a_traiter ou l’attestation manque.',
     {
       id: z.string().describe("ID de l'abandon (ex: ABF-2026-001)"),
       // status RETIRÉ — utiliser transition_abandon
@@ -250,19 +270,25 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
 
       if (touchesFields) {
         const existing = await getAbandon(abandonCtx, id);
-        if (!existing) return text(`Abandon ${id} introuvable.`);
+        if (!existing) return notFoundError('Abandon', id, 'list_abandons');
         const isAdmin = ctx.role === 'tresorier' || ctx.role === 'RG';
         const isOwner =
           !!existing.submitted_by_user_id && existing.submitted_by_user_id === ctx.userId;
         if (!canEditAbandon(existing.status, { isAdmin, isOwner })) {
-          return text(
+          return toolError(
             `Abandon ${id} non modifiable : statut « ${existing.status} » (seul « a_traiter » est éditable, par le demandeur ou un trésorier/RG).`,
+            'Pour changer le statut utilise transition_abandon ; les notes et métadonnées restent modifiables seules.',
           );
         }
         const newPrenom = prenom ?? existing.prenom;
         const newNom = nom ?? existing.nom;
         const date = date_depense ?? existing.date_depense;
-        if (attestation !== true) return text(new AbandonAttestationError().message);
+        if (attestation !== true) {
+          return invalidArgError(
+            'attestation',
+            'true pour modifier un champ métier (le donateur re-signe lui-même la feuille régénérée)',
+          );
+        }
         updated = await reviseAbandon(await resolveActor(), id, {
           donateur:
             prenom !== undefined || nom !== undefined
@@ -278,7 +304,12 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
           annee_fiscale: date_depense !== undefined ? date.slice(0, 4) : existing.annee_fiscale,
           notes: notes !== undefined ? notes : existing.notes,
         }, { attestation, clientMeta: ctx.clientMeta });
-        if (!updated) return text(`Abandon ${id} a changé de statut entre-temps, rien modifié.`);
+        if (!updated) {
+          return toolError(
+            `Abandon ${id} a changé de statut entre-temps, rien modifié.`,
+            'Relis-le avec list_abandons puis relance si besoin.',
+          );
+        }
         if (Object.values(metaPatch).some((v) => v !== undefined)) {
           updated = await updateAbandon(abandonCtx, id, metaPatch);
         }
@@ -290,11 +321,15 @@ export function registerAbandonTools(server: McpServer, ctx: McpContext) {
       // prévenu quand le reçu est émis (#73).
       if (updated && cerfa_emis !== undefined) {
         const r = await setAbandonCerfaEmis(ctx, id, cerfa_emis, { at: cerfa_emis_at });
-        if (!r.ok) return text(r.message);
+        if (!r.ok) {
+          return r.reason === 'not_found'
+            ? notFoundError('Abandon', id, 'list_abandons')
+            : forbiddenError('marquer le CERFA émis', 'aux trésoriers / RG');
+        }
         updated = r.abandon;
       }
 
-      if (!updated) return text(`Abandon ${id} introuvable.`);
+      if (!updated) return notFoundError('Abandon', id, 'list_abandons');
       return text(
         JSON.stringify({ ...updated, montant: formatAmount(updated.amount_cents) }, null, 2),
       );

@@ -31,9 +31,18 @@ interface AutoLinkPair {
   depotId: string;
 }
 
+// Cas non liés faute d'unicité : un dépôt ou une écriture qui a
+// plusieurs candidats (ou dont l'unique candidat en a plusieurs autres).
+export interface AmbiguousCase {
+  kind: 'ecriture' | 'depot';
+  id: string;
+  candidates: string[];
+}
+
 export interface AutoLinkResult {
   applied: number;
   pairs: AutoLinkPair[];
+  ambiguous: AmbiguousCase[];
 }
 
 export async function applyAutoLinks(groupId: string): Promise<AutoLinkResult> {
@@ -54,7 +63,7 @@ export async function applyAutoLinks(groupId: string): Promise<AutoLinkResult> {
     )
     .all<{ id: string; date_ecriture: string; amount_cents: number }>(groupId);
 
-  if (ecritures.length === 0) return { applied: 0, pairs: [] };
+  if (ecritures.length === 0) return { applied: 0, pairs: [], ambiguous: [] };
 
   const justifs = await db
     .prepare(
@@ -67,7 +76,7 @@ export async function applyAutoLinks(groupId: string): Promise<AutoLinkResult> {
     )
     .all<{ id: string; amount_cents: number; date_estimee: string }>(groupId);
 
-  if (justifs.length === 0) return { applied: 0, pairs: [] };
+  if (justifs.length === 0) return { applied: 0, pairs: [], ambiguous: [] };
 
   // Paires explicitement rejetées par le trésorier : jamais d'auto-link.
   const rejectedPairs = await loadRejectedPairKeys(groupId);
@@ -92,11 +101,14 @@ export async function applyAutoLinks(groupId: string): Promise<AutoLinkResult> {
 
   // On ne lie que les paires sans ambiguïté ni d'un côté ni de l'autre.
   const applied: AutoLinkPair[] = [];
+  const ambiguous: AmbiguousCase[] = [];
   for (const [ecrId, justifIds] of justifCandidatesByEcr) {
-    if (justifIds.length !== 1) continue;
     const justifId = justifIds[0];
     const reverseList = ecrCandidatesByJustif.get(justifId);
-    if (!reverseList || reverseList.length !== 1) continue;
+    if (justifIds.length !== 1 || !reverseList || reverseList.length !== 1) {
+      ambiguous.push({ kind: 'ecriture', id: ecrId, candidates: [...justifIds] });
+      continue;
+    }
 
     try {
       await attachDepotToEcriture({ groupId }, justifId, ecrId);
@@ -112,7 +124,14 @@ export async function applyAutoLinks(groupId: string): Promise<AutoLinkResult> {
     }
   }
 
-  return { applied: applied.length, pairs: applied };
+  for (const [justifId, ecrIds] of ecrCandidatesByJustif) {
+    const reverseList = justifCandidatesByEcr.get(ecrIds[0]);
+    if (ecrIds.length !== 1 || !reverseList || reverseList.length !== 1) {
+      ambiguous.push({ kind: 'depot', id: justifId, candidates: [...ecrIds] });
+    }
+  }
+
+  return { applied: applied.length, pairs: applied, ambiguous };
 }
 
 function pushTo(map: Map<string, string[]>, key: string, value: string): void {

@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { forbiddenError, notFoundError, serviceError, toolError } from '../errors';
+import { PAGING_SHAPE, FETCH_ALL, paginate, listResult, docListe } from '../paging';
 import { listRemboursements, updateRemboursement } from '@/lib/services/remboursements';
 import { applyRemboursementTransition } from '@/lib/services/remboursement-transition';
 import {
@@ -80,18 +82,18 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'list_remboursements',
-    'Liste les demandes de remboursement avec filtres optionnels.',
+    `Liste les demandes de remboursement : id, demandeur, email, amount_cents + \`montant\`, nature, statut, unité, dates, justificatif_status, ecriture_id liée, notes. Filtres status, unite_id, demandeur (recherche partielle), search (demandeur, nature, notes). ${docListe()}`,
     {
       status: RBT_STATUS.optional(),
       unite_id: z.string().optional(),
       demandeur: z.string().optional().describe('Filtrer par nom du demandeur (recherche partielle)'),
       search: z.string().optional().describe('Recherche dans demandeur, nature et notes'),
-      limit: z.number().int().min(1).max(500).default(50),
+      ...PAGING_SHAPE,
     },
-    async (params) => {
-      const rows = await listRemboursements(rbtCtx, params);
-      const result = rows.map((r) => ({ ...r, montant: formatAmount(r.amount_cents) }));
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+    async ({ limit, offset, ...filters }) => {
+      const rows = await listRemboursements(rbtCtx, { ...filters, limit: FETCH_ALL });
+      const items = rows.map((r) => ({ ...r, montant: formatAmount(r.amount_cents) }));
+      return listResult(paginate(items, { limit, offset }));
     },
   );
 
@@ -102,7 +104,10 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
       'justificatifs (au moins un), signature du demandeur, feuille PDF et notification des trésoriers.',
       "La demande appartient au compte du groupe qui porte l'email du demandeur (elle apparaît dans ses",
       "« Mes demandes » et il reçoit les emails de suivi) ; sans compte, elle t'appartient.",
-      'Fichiers en base64 : au-delà d’environ 4 Mo par requête, dépose-les via l’app.',
+      'Fichiers en base64 : au-delà d’environ 4 Mo par requête, dépose-les via l’app. Une pièce qui échoue au stockage est',
+      'seulement consignée dans les logs serveur (la demande reste créée) : relire avec',
+      "list_justificatifs(entity_type='remboursement', entity_id=<id>). Écrit dans Baloo, envoie des emails ; aucun appel",
+      'Comptaweb. Renvoie la demande créée en JSON (id, statut, `montant`, `proprietaire`).',
     ].join(' '),
     {
       prenom: z.string().min(1).describe('Prénom du demandeur'),
@@ -144,7 +149,9 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
     },
     async (params) => {
       const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
-      if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) return text('Action non autorisée pour ton rôle.');
+      if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) {
+        return forbiddenError('créer une demande de remboursement', 'aux rôles qui peuvent déposer une demande');
+      }
 
       let lignes: DemandeLigneInput[];
       let justifs: Fichier[];
@@ -160,7 +167,10 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
         }
         uniteId = resolveScopedUnite(ctx.scopeUniteIds ?? [], params.unite_id ?? null);
       } catch (err) {
-        return text(err instanceof Error ? err.message : String(err));
+        return serviceError(
+          err,
+          'Corrige l’argument concerné dans lignes (date, nature, montant "42,50" ou km "123,4"), justificatifs (nom avec extension) ou unite_id (list_unites).',
+        );
       }
 
       const acteur = await loadActeur();
@@ -225,7 +235,7 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'transition_remboursement',
-    'Change le statut d’un remboursement en appliquant toutes les règles métier : validation de transition, garde `termine` sans écriture, signature électronique (valide_tresorier/valide_rg), notification email au soumetteur. Pour changer le statut, utilisez ce tool plutôt que `update_remboursement`.',
+    'Change le statut d’un remboursement en appliquant toutes les règles métier : validation de transition, garde `termine` sans écriture, signature électronique (valide_tresorier/valide_rg), notification email au soumetteur. Pour changer le statut, utilisez ce tool plutôt que `update_remboursement`. Écrit dans Baloo (statut, signature) et envoie des emails (best-effort : un échec d’envoi est loggé) : au soumetteur de la demande (sauf s’il est l’auteur de la transition) pour valide_tresorier, valide_rg, virement_effectue, termine et refuse ; aux RG actifs (hors toi) pour valide_tresorier, qui attend leur contresignature. Aucun appel Comptaweb. Renvoie le résultat de la transition en JSON ; erreur (isError) avec le motif et la marche à suivre si la transition est refusée.',
     {
       id: z.string().describe('ID du remboursement (ex: RBT-2026-001)'),
       target_status: z.enum([
@@ -254,6 +264,12 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
         { motif: params.motif, clientMeta: ctx.clientMeta },
       );
 
+      if (!result.ok) {
+        return toolError(
+          result.message,
+          'Vérifie le statut actuel avec list_remboursements et respecte l’ordre du workflow (motif obligatoire pour « refuse »).',
+        );
+      }
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };
@@ -262,42 +278,34 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'convert_remboursement_to_depot',
-    'Convertit une demande de remboursement déposée par erreur en dépôt / justif d’écriture (statut terminal « converti », aucun email de refus). Trésorier uniquement, et seulement sur une demande « a_traiter » (non validée).',
+    'Convertit une demande de remboursement déposée par erreur en dépôt / justif d’écriture (statut terminal « converti », aucun email de refus). Trésorier uniquement, et seulement sur une demande « a_traiter » (non validée). Écrit dans Baloo uniquement (aucun appel Comptaweb). Renvoie { ok: true, … } avec le dépôt créé ; erreur (isError) si la conversion est refusée.',
     {
       id: z.string().describe('ID du remboursement (ex: RBT-2026-001)'),
     },
     async (params) => {
       const rbt = await getRemboursement(rbtCtx, params.id);
       if (!rbt || !canConvertRemboursement(ctx.role, rbt.status)) {
-        return {
-          content: [
-            {
-              type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  ok: false,
-                  error: 'Conversion possible seulement par le trésorier, sur une demande non validée.',
-                },
-                null,
-                2,
-              ),
-            },
-          ],
-        };
+        return toolError(
+          rbt
+            ? 'Conversion impossible : réservée au trésorier, sur une demande non validée (« a_traiter »).'
+            : `Remboursement ${params.id} introuvable.`,
+          rbt
+            ? 'Pour une demande déjà validée, utilise transition_remboursement(refuse) ou demande au trésorier.'
+            : "Vérifie l'identifiant avec list_remboursements.",
+        );
       }
       try {
         const res = await convertRemboursementToDepot({ groupId: ctx.groupId }, params.id);
         return { content: [{ type: 'text' as const, text: JSON.stringify({ ok: true, ...res }, null, 2) }] };
       } catch (err) {
-        const error = err instanceof Error ? err.message : String(err);
-        return { content: [{ type: 'text' as const, text: JSON.stringify({ ok: false, error }, null, 2) }] };
+        return serviceError(err, 'Relis la demande avec list_remboursements puis relance.');
       }
     },
   );
 
   server.tool(
     'create_ecriture_remboursement',
-    'Crée l’écriture (brouillon) du virement d’une demande de remboursement, liée à la demande, puis la passe en « termine » (notification au soumetteur comme dans l’app). Seulement une fois le virement effectué. Trésorier / RG uniquement.',
+    'Crée l’écriture (brouillon) du virement d’une demande de remboursement, liée à la demande, puis la passe en « termine » (notification au soumetteur comme dans l’app). Seulement une fois le virement effectué. Trésorier / RG uniquement. Crée un brouillon local dans Baloo (n\'envoie rien à Comptaweb : push_brouillon_comptaweb ensuite) et notifie par email. Renvoie le résultat en JSON (écriture créée) ; erreur (isError) avec le motif si le statut n\'est pas virement_effectue.',
     {
       id: z.string().describe('ID du remboursement (ex: RBT-2026-001)'),
     },
@@ -306,7 +314,7 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
         content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
       });
       if (!['tresorier', 'RG'].includes(ctx.role)) {
-        return out({ ok: false, error: 'Action réservée aux trésoriers / RG.' });
+        return forbiddenError('créer l’écriture d’un remboursement', 'aux trésoriers / RG');
       }
       const userRow = await getDb()
         .prepare('SELECT email, nom_affichage FROM users WHERE id = ?')
@@ -323,16 +331,25 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
           },
           params.id,
         );
+        if (!result.ok) {
+          return toolError(
+            result.error,
+            'Vérifie que le virement est effectué (statut virement_effectue) avec list_remboursements.',
+          );
+        }
         return out(result);
       } catch (err) {
-        return out({ ok: false, error: err instanceof Error ? err.message : String(err) });
+        return serviceError(
+          err,
+          'Vérifie que le virement est effectué (statut virement_effectue) avec list_remboursements.',
+        );
       }
     },
   );
 
   server.tool(
     'update_remboursement',
-    'Met à jour les métadonnées d’un remboursement (date de paiement, justificatif, écriture liée, notes…). Pour changer le statut, utilisez `transition_remboursement` qui applique les règles métier.',
+    'Met à jour les métadonnées d’un remboursement (date de paiement, justificatif, écriture liée, notes…). Pour changer le statut, utilisez `transition_remboursement` qui applique les règles métier. Écrit dans Baloo uniquement (aucun appel Comptaweb ; `comptaweb_synced` est un simple drapeau mémorisé). Renvoie le remboursement mis à jour en JSON (avec `montant`) ; erreur si l\'id est inconnu (cf. list_remboursements).',
     {
       id: z.string().describe('ID du remboursement (ex: RBT-2026-001)'),
       // status RETIRÉ — utiliser transition_remboursement
@@ -348,7 +365,7 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
       const { id, ...patch } = params;
       const updated = await updateRemboursement(rbtCtx, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Remboursement ${id} introuvable.` }] };
+        return notFoundError('Remboursement', id, 'list_remboursements');
       }
       return {
         content: [

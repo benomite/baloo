@@ -61,11 +61,24 @@ describe('ecritures tools (Vague 4 — étendus)', () => {
 
   // ─── list_ecritures étendu ─────────────────────────────────────────────
 
-  it('list_ecritures retourne {ecritures, total}', async () => {
+  it('list_ecritures retourne l’enveloppe commune (items, total, limit, offset, has_more, fraîcheur)', async () => {
     const r = await tools.list_ecritures.handler({});
-    const parsed = parseToolResult(r) as { ecritures: Array<{ id: string }>; total: number };
-    expect(parsed.ecritures[0].id).toBe('DEP-2026-001');
+    const parsed = parseToolResult(r) as {
+      items: Array<{ id: string }>;
+      total: number;
+      limit: number;
+      offset: number;
+      has_more: boolean;
+      source: string;
+      last_sync_at: string | null;
+    };
+    expect(parsed.items[0].id).toBe('DEP-2026-001');
     expect(parsed.total).toBe(1);
+    expect(parsed.limit).toBe(50);
+    expect(parsed.offset).toBe(0);
+    expect(parsed.has_more).toBe(false);
+    expect(parsed.source).toBe('comptaweb_copy');
+    expect(parsed).toHaveProperty('last_sync_at');
   });
 
   it('list_ecritures accepte status string ou array', async () => {
@@ -100,12 +113,12 @@ describe('ecritures tools (Vague 4 — étendus)', () => {
 
   it('list_ecritures filtre par comptaweb_ecriture_id (post-filter)', async () => {
     const r = await tools.list_ecritures.handler({ comptaweb_ecriture_id: 12345 });
-    const parsed = parseToolResult(r) as { ecritures: Array<{ id: string }>; total: number };
-    expect(parsed.ecritures).toHaveLength(1);
+    const parsed = parseToolResult(r) as { items: Array<{ id: string }>; total: number };
+    expect(parsed.items).toHaveLength(1);
 
     const r2 = await tools.list_ecritures.handler({ comptaweb_ecriture_id: 99999 });
-    const parsed2 = parseToolResult(r2) as { ecritures: Array<unknown>; total: number };
-    expect(parsed2.ecritures).toHaveLength(0);
+    const parsed2 = parseToolResult(r2) as { items: Array<unknown>; total: number };
+    expect(parsed2.items).toHaveLength(0);
   });
 
   // ─── update_ecriture ───────────────────────────────────────────────────
@@ -206,6 +219,75 @@ describe('ecritures tools (Vague 4 — étendus)', () => {
     // mais le test-helper capture le schéma brut. On vérifie que status n'y figure pas.
     expect(String(JSON.stringify(patchSchema))).not.toContain('"status"');
   });
+  // ─── rapport champ par champ (#130) ────────────────────────────────────
+
+  it('update_ecriture sur un brouillon : tous les champs demandés sont appliqués', async () => {
+    updateEcritureMock.mockResolvedValue({ id: 'ECR-1', status: 'draft', type: 'depense', notes: 'n', justif_attendu: 1 });
+    const r = await tools.update_ecriture.handler({ id: 'ECR-1', category_id: 'cat-x', montant: '42,50', notes: 'n' });
+    const parsed = parseToolResult(r) as { ok: boolean; applied: string[]; not_applied: unknown[] };
+    expect((r as { isError?: boolean }).isError).toBeUndefined();
+    expect([...parsed.applied].sort()).toEqual(['amount_cents', 'category_id', 'notes']);
+    expect(parsed.not_applied).toEqual([]);
+  });
+
+  it('update_ecriture sur une écriture miroir : mixte, les champs CW sont listés avec la raison', async () => {
+    updateEcritureMock.mockResolvedValue({ id: 'ECR-2', status: 'mirror', type: 'depense', notes: 'n', justif_attendu: 1 });
+    const r = await tools.update_ecriture.handler({ id: 'ECR-2', category_id: 'cat-x', unite_id: 'u', notes: 'n' });
+    const parsed = parseToolResult(r) as {
+      ok: boolean;
+      applied: string[];
+      not_applied: { field: string; reason: string }[];
+    };
+    expect((r as { isError?: boolean }).isError).toBeUndefined();
+    expect(parsed.applied).toEqual(['notes']);
+    expect(parsed.not_applied.map((n) => n.field).sort()).toEqual(['category_id', 'unite_id']);
+    expect(parsed.not_applied[0].reason).toMatch(/modifie-la dans Comptaweb/);
+  });
+
+  it('update_ecriture sur une écriture miroir avec seulement des champs Comptaweb : erreur MCP', async () => {
+    updateEcritureMock.mockResolvedValue({ id: 'ECR-2', status: 'divergent', type: 'depense', notes: null, justif_attendu: 1 });
+    const r = (await tools.update_ecriture.handler({ id: 'ECR-2', category_id: 'cat-x', montant: '10,00' })) as {
+      isError?: boolean;
+    };
+    expect(r.isError).toBe(true);
+    const text = parseToolResult(r) as string;
+    expect(text).toMatch(/Aucun champ/);
+    expect(text).toContain('category_id');
+    expect(text).toContain('amount_cents');
+    expect(text).toMatch(/Comptaweb/);
+  });
+
+  it('batch_update_ecritures rapporte par écriture appliqué / non appliqué', async () => {
+    batchUpdateEcrituresMock.mockResolvedValue({
+      updated: 1,
+      skipped: 1,
+      entries: [
+        { id: 'ECR-1', applied: ['category_id'], not_applied: [] },
+        { id: 'ECR-2', applied: [], not_applied: [{ field: 'category_id', reason: "l'écriture est dans Comptaweb" }] },
+      ],
+    });
+    const r = await tools.batch_update_ecritures.handler({ ids: ['ECR-1', 'ECR-2'], patch: { category_id: 'c' } });
+    expect((r as { isError?: boolean }).isError).toBeUndefined();
+    const parsed = parseToolResult(r) as { entries: { id: string; applied: string[] }[] };
+    expect(parsed.entries).toHaveLength(2);
+    expect(parsed.entries[1].applied).toEqual([]);
+  });
+
+  it("batch_update_ecritures : erreur MCP si rien n'a pu être appliqué sur aucune écriture", async () => {
+    batchUpdateEcrituresMock.mockResolvedValue({
+      updated: 0,
+      skipped: 1,
+      entries: [
+        { id: 'ECR-2', applied: [], not_applied: [{ field: 'category_id', reason: "l'écriture est dans Comptaweb" }] },
+      ],
+    });
+    const r = (await tools.batch_update_ecritures.handler({ ids: ['ECR-2'], patch: { category_id: 'c' } })) as {
+      isError?: boolean;
+    };
+    expect(r.isError).toBe(true);
+    expect(parseToolResult(r) as string).toContain('ECR-2');
+  });
+
   // ─── ventiler_ecriture ─────────────────────────────────────────────────
 
   it('ventiler_ecriture convertit les montants FR en cents et délègue au service', async () => {

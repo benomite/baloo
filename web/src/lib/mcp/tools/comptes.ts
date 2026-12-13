@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError } from '../errors';
+import { PAGING_SHAPE, paginate, listResult, docListe } from '../paging';
 import {
   listComptesBancaires,
   createCompteBancaire,
@@ -15,17 +17,17 @@ const STATUT_ENUM = z.enum(COMPTE_STATUTS);
 export function registerCompteTools(server: McpServer, ctx: McpContext) {
   server.tool(
     'list_comptes_bancaires',
-    'Liste les comptes bancaires du groupe (comptes courants, livrets, caisses).',
-    { statut: STATUT_ENUM.optional() },
+    `Liste les comptes bancaires du groupe (comptes courants, livrets, caisses) : id, code, nom, banque, iban, bic, type_compte, comptaweb_id, statut, dates d'ouverture / fermeture, notes. Sans filtre statut, seuls les comptes 'actif' sont listés. Ne donne pas les soldes. ${docListe()}`,
+    { statut: STATUT_ENUM.optional(), ...PAGING_SHAPE },
     async (params) => {
       const rows = await listComptesBancaires({ groupId: ctx.groupId }, { statut: params.statut });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(rows, null, 2) }] };
+      return listResult(paginate(rows, params));
     },
   );
 
   server.tool(
     'create_compte_bancaire',
-    'Ajoute un compte bancaire, livret ou caisse au groupe.',
+    "Ajoute un compte bancaire, livret ou caisse au groupe (écriture dans Baloo uniquement ; comptaweb_id est seulement mémorisé, aucun appel Comptaweb). Renvoie un texte de confirmation avec l'id créé.",
     {
       code: z.string().min(1).describe("Identifiant court (ex: 'bnp-principal', 'livret-a')"),
       nom: z.string().min(1),
@@ -58,7 +60,7 @@ export function registerCompteTools(server: McpServer, ctx: McpContext) {
 
   server.tool(
     'update_compte_bancaire',
-    'Met à jour un compte (statut, notes, IBAN, etc.).',
+    "Met à jour un compte (statut, notes, IBAN, etc.) ; écriture dans Baloo uniquement, aucun appel Comptaweb. Seuls les champs fournis changent (null = effacer). Renvoie un texte de confirmation ; erreur si l'id est inconnu (cf. list_comptes_bancaires).",
     {
       id: z.string(),
       nom: z.string().optional(),
@@ -76,7 +78,7 @@ export function registerCompteTools(server: McpServer, ctx: McpContext) {
       const { id, ...patch } = params;
       const updated = await updateCompteBancaire({ groupId: ctx.groupId }, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Compte ${id} introuvable.` }] };
+        return notFoundError('Compte', id, 'list_comptes_bancaires');
       }
       return { content: [{ type: 'text' as const, text: `Compte ${id} mis à jour.` }] };
     },

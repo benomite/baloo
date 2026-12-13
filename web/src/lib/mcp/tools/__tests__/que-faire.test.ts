@@ -41,7 +41,7 @@ describe('que_faire (#74)', () => {
 
   it('est enregistré dans le serveur MCP', () => {
     const names: string[] = [];
-    registerAllTools({ tool: (n: string) => names.push(n) } as never, {
+    registerAllTools({ tool: (n: string) => names.push(n), registerTool: (n: string) => names.push(n) } as never, {
       userId: 'u', groupId: 'g', role: 'tresorier', scopeUniteIds: [], scope: '', clientId: 'c',
     } as never);
     expect(names).toContain('que_faire');
