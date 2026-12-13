@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError } from '../errors';
 import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listBudgets,
@@ -70,7 +71,7 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
         },
       );
       if (!created) {
-        return { content: [{ type: 'text' as const, text: `Budget ${params.budget_id} introuvable.` }] };
+        return notFoundError('Budget', params.budget_id, 'list_budgets');
       }
       return {
         content: [
@@ -120,7 +121,7 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
       }
       const updated = await updateBudgetLigne({ groupId: ctx.groupId }, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Ligne ${id} introuvable.` }] };
+        return notFoundError('Ligne de budget', id, 'list_budget_lignes');
       }
       return {
         content: [
@@ -140,7 +141,7 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
     async ({ id }) => {
       const deleted = await deleteBudgetLigne({ groupId: ctx.groupId }, id);
       if (!deleted) {
-        return { content: [{ type: 'text' as const, text: `Ligne ${id} introuvable.` }] };
+        return notFoundError('Ligne de budget', id, 'list_budget_lignes');
       }
       return { content: [{ type: 'text' as const, text: `Ligne ${id} supprimée.` }] };
     },
@@ -156,7 +157,7 @@ export function registerBudgetTools(server: McpServer, ctx: McpContext) {
     async ({ budget_id, statut }) => {
       const updated = await updateBudgetStatut({ groupId: ctx.groupId }, budget_id, statut);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Budget ${budget_id} introuvable.` }] };
+        return notFoundError('Budget', budget_id, 'list_budgets');
       }
       return {
         content: [

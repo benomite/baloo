@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError } from '../errors';
 import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import { listNotes, createNote, updateNote, deleteNote } from '@/lib/services/notes';
 
@@ -57,7 +58,7 @@ export function registerNoteTools(server: McpServer, ctx: McpContext) {
       const { id, ...patch } = params;
       const updated = await updateNote(noteCtx, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Note ${id} introuvable.` }] };
+        return notFoundError('Note', id, 'list_notes');
       }
       return { content: [{ type: 'text' as const, text: `Note ${id} mise à jour.` }] };
     },
@@ -74,7 +75,7 @@ export function registerNoteTools(server: McpServer, ctx: McpContext) {
     async ({ id }) => {
       const deleted = await deleteNote(noteCtx, id);
       if (!deleted) {
-        return { content: [{ type: 'text' as const, text: `Note ${id} introuvable.` }] };
+        return notFoundError('Note', id, 'list_notes');
       }
       return { content: [{ type: 'text' as const, text: `Note ${id} supprimée.` }] };
     },

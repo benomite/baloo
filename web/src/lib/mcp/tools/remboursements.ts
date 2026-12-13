@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { forbiddenError, notFoundError, serviceError, toolError } from '../errors';
 import { PAGING_SHAPE, FETCH_ALL, paginate, listResult } from '../paging';
 import { listRemboursements, updateRemboursement } from '@/lib/services/remboursements';
 import { applyRemboursementTransition } from '@/lib/services/remboursement-transition';
@@ -145,7 +146,9 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
     },
     async (params) => {
       const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
-      if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) return text('Action non autorisée pour ton rôle.');
+      if (!(SUBMIT_ROLES as readonly string[]).includes(ctx.role)) {
+        return forbiddenError('créer une demande de remboursement', 'aux rôles qui peuvent déposer une demande');
+      }
 
       let lignes: DemandeLigneInput[];
       let justifs: Fichier[];
@@ -161,7 +164,10 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
         }
         uniteId = resolveScopedUnite(ctx.scopeUniteIds ?? [], params.unite_id ?? null);
       } catch (err) {
-        return text(err instanceof Error ? err.message : String(err));
+        return serviceError(
+          err,
+          'Corrige l’argument concerné dans lignes (date, nature, montant "42,50" ou km "123,4"), justificatifs (nom avec extension) ou unite_id (list_unites).',
+        );
       }
 
       const acteur = await loadActeur();
@@ -255,6 +261,12 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
         { motif: params.motif, clientMeta: ctx.clientMeta },
       );
 
+      if (!result.ok) {
+        return toolError(
+          result.message,
+          'Vérifie le statut actuel avec list_remboursements et respecte l’ordre du workflow (motif obligatoire pour « refuse »).',
+        );
+      }
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };
@@ -270,28 +282,20 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
     async (params) => {
       const rbt = await getRemboursement(rbtCtx, params.id);
       if (!rbt || !canConvertRemboursement(ctx.role, rbt.status)) {
-        return {
-          content: [
-            {
-              type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  ok: false,
-                  error: 'Conversion possible seulement par le trésorier, sur une demande non validée.',
-                },
-                null,
-                2,
-              ),
-            },
-          ],
-        };
+        return toolError(
+          rbt
+            ? 'Conversion impossible : réservée au trésorier, sur une demande non validée (« a_traiter »).'
+            : `Remboursement ${params.id} introuvable.`,
+          rbt
+            ? 'Pour une demande déjà validée, utilise transition_remboursement(refuse) ou demande au trésorier.'
+            : "Vérifie l'identifiant avec list_remboursements.",
+        );
       }
       try {
         const res = await convertRemboursementToDepot({ groupId: ctx.groupId }, params.id);
         return { content: [{ type: 'text' as const, text: JSON.stringify({ ok: true, ...res }, null, 2) }] };
       } catch (err) {
-        const error = err instanceof Error ? err.message : String(err);
-        return { content: [{ type: 'text' as const, text: JSON.stringify({ ok: false, error }, null, 2) }] };
+        return serviceError(err, 'Relis la demande avec list_remboursements puis relance.');
       }
     },
   );
@@ -307,7 +311,7 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
         content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
       });
       if (!['tresorier', 'RG'].includes(ctx.role)) {
-        return out({ ok: false, error: 'Action réservée aux trésoriers / RG.' });
+        return forbiddenError('créer l’écriture d’un remboursement', 'aux trésoriers / RG');
       }
       const userRow = await getDb()
         .prepare('SELECT email, nom_affichage FROM users WHERE id = ?')
@@ -324,9 +328,18 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
           },
           params.id,
         );
+        if (!result.ok) {
+          return toolError(
+            result.error,
+            'Vérifie que le virement est effectué (statut virement_effectue) avec list_remboursements.',
+          );
+        }
         return out(result);
       } catch (err) {
-        return out({ ok: false, error: err instanceof Error ? err.message : String(err) });
+        return serviceError(
+          err,
+          'Vérifie que le virement est effectué (statut virement_effectue) avec list_remboursements.',
+        );
       }
     },
   );
@@ -349,7 +362,7 @@ export function registerRemboursementTools(server: McpServer, ctx: McpContext) {
       const { id, ...patch } = params;
       const updated = await updateRemboursement(rbtCtx, id, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Remboursement ${id} introuvable.` }] };
+        return notFoundError('Remboursement', id, 'list_remboursements');
       }
       return {
         content: [

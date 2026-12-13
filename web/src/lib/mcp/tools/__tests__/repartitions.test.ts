@@ -109,8 +109,8 @@ describe('repartitions tools (Lot 2)', () => {
       unite_cible_id: 'u-castors',
       libelle: 'Invalide',
     });
-    const txt = parseToolResult(r) as string;
-    expect(txt).toContain('Erreur de validation');
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolResult(r) as string).toContain("elle-même n'a pas de sens");
   });
 
   it('update_repartition parse le montant et retourne la répartition mise à jour', async () => {
@@ -131,8 +131,10 @@ describe('repartitions tools (Lot 2)', () => {
       id: 'rep-inconnu',
       libelle: 'Test',
     });
+    expect((r as { isError?: boolean }).isError).toBe(true);
     const txt = parseToolResult(r) as string;
     expect(txt).toContain('introuvable');
+    expect(txt).toContain('list_repartitions');
   });
 
   it('update_repartition remonte une erreur de validation', async () => {
@@ -144,8 +146,8 @@ describe('repartitions tools (Lot 2)', () => {
       id: 'rep-abc123-def4',
       montant: '0',
     });
-    const txt = parseToolResult(r) as string;
-    expect(txt).toContain('Erreur de validation');
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolResult(r) as string).toContain('Montant invalide');
   });
 
   it('delete_repartition confirme la suppression', async () => {

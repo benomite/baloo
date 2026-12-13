@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError, toolError } from '../errors';
 import { PAGING_SHAPE, paginate, listResult } from '../paging';
 import {
   listRepartitions,
@@ -65,7 +66,7 @@ export function registerRepartitionsTools(server: McpServer, ctx: McpContext) {
         };
       } catch (e) {
         if (e instanceof RepartitionValidationError) {
-          return { content: [{ type: 'text' as const, text: `Erreur de validation : ${e.message}` }] };
+          return toolError(`Répartition invalide : ${e.message}`, 'Corrige les arguments (source ≠ cible, montant > 0) et relance.');
         }
         throw e;
       }
@@ -94,7 +95,7 @@ export function registerRepartitionsTools(server: McpServer, ctx: McpContext) {
       try {
         const updated = await updateRepartition(repCtx, params.id, patch);
         if (!updated) {
-          return { content: [{ type: 'text' as const, text: `Répartition ${params.id} introuvable.` }] };
+          return notFoundError('Répartition', params.id, 'list_repartitions');
         }
         return {
           content: [
@@ -106,7 +107,7 @@ export function registerRepartitionsTools(server: McpServer, ctx: McpContext) {
         };
       } catch (e) {
         if (e instanceof RepartitionValidationError) {
-          return { content: [{ type: 'text' as const, text: `Erreur de validation : ${e.message}` }] };
+          return toolError(`Répartition invalide : ${e.message}`, 'Corrige les arguments (source ≠ cible, montant > 0) et relance.');
         }
         throw e;
       }
@@ -122,7 +123,7 @@ export function registerRepartitionsTools(server: McpServer, ctx: McpContext) {
     async ({ id }) => {
       const deleted = await deleteRepartition(repCtx, id);
       if (!deleted) {
-        return { content: [{ type: 'text' as const, text: `Répartition ${id} introuvable.` }] };
+        return notFoundError('Répartition', id, 'list_repartitions');
       }
       return { content: [{ type: 'text' as const, text: `Répartition ${id} supprimée.` }] };
     },

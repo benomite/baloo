@@ -278,7 +278,8 @@ describe('#73 — abandon : le demandeur est prévenu de chaque décision', () =
   it('un membre ne peut pas marquer le CERFA émis via le MCP (comme dans l’app)', async () => {
     const id = await abandonDeMarie();
     const r = await mcp(registerAbandonTools, MARIE).update_abandon.handler({ id, cerfa_emis: true });
-    expect(parseToolResult(r)).toMatch(/réservée/);
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolResult(r)).toMatch(/réservé/);
     const row = await testDb
       .prepare('SELECT cerfa_emis FROM abandons_frais WHERE id = ?')
       .get<{ cerfa_emis: number }>(id);

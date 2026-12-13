@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpContext } from '../auth';
+import { notFoundError } from '../errors';
 import { getGroupe, updateGroupe } from '@/lib/services/groupes';
 
 export function registerGroupeTools(server: McpServer, ctx: McpContext) {
@@ -43,7 +44,7 @@ export function registerGroupeTools(server: McpServer, ctx: McpContext) {
       }
       const updated = await updateGroupe({ groupId: ctx.groupId }, patch);
       if (!updated) {
-        return { content: [{ type: 'text' as const, text: `Groupe ${ctx.groupId} introuvable.` }] };
+        return notFoundError('Groupe', ctx.groupId, 'get_groupe');
       }
       return { content: [{ type: 'text' as const, text: `Groupe ${updated.id} mis à jour.` }] };
     },
