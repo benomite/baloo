@@ -9,7 +9,8 @@
 //
 //   pnpm intranet:echantillons <page> <contrôle d'export>
 //
-// Lecture seule : passe par le client gardé (liste blanche + postbacks
+// (#170) La page « règlement de famille » est capturée comme les autres, en
+// lecture : aucune écriture ici. Lecture seule : passe par le client gardé (liste blanche + postbacks
 // filtre / recherche / export uniquement). Rien n'est écrit en base.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
