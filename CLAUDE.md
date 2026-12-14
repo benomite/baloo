@@ -58,7 +58,8 @@ Le MCP Baloo expose les outils suivants :
 **Mémoire structurée (ADR-013)** :
 - `get_groupe` / `update_groupe` — infos du groupe courant.
 - `list_personnes` / `create_personne` / `update_personne` — annuaire.
-- `list_comptes_bancaires` / `create_compte_bancaire` / `update_compte_bancaire`.
+- `list_comptes_bancaires` / `create_compte_bancaire` / `update_compte_bancaire` (`solde_ouverture` + `solde_ouverture_date`, base du solde calculé).
+- `soldes_comptes({date?})` (#153) — solde de chaque compte actif (bancaire, livret, caisse) : solde calculé par Baloo à la date (solde d'ouverture + mouvements ; la méthode est dans `methode_calcul_baloo`), solde lu EN DIRECT dans Comptaweb (lecture seule, rien n'est écrit), écart et date de lecture de chaque côté. Sans solde d'ouverture ou sans `comptaweb_id`, `baloo.erreur` / `comptaweb.erreur` le dit pour le compte ; si Comptaweb est injoignable, les soldes Baloo sont quand même rendus avec une erreur par compte.
 - `list_budgets` / `create_budget` / `create_budget_ligne` / `list_budget_lignes`.
 - `list_notes` / `create_note` / `update_note` / `delete_note` — notes libres (topic='asso', 'finances', 'comptes', 'outils', 'incidents', ...).
 - `list_todos` / `create_todo` / `complete_todo` / `update_todo`.

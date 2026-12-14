@@ -24,6 +24,9 @@ export interface CompteBancaire {
   statut: CompteStatut;
   ouvert_le: string | null;
   ferme_le: string | null;
+  // Solde d'ouverture (#153) : centimes, à la date `solde_ouverture_date`.
+  solde_ouverture_cents: number | null;
+  solde_ouverture_date: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -79,6 +82,8 @@ export interface CreateCompteInput {
   type_compte?: CompteType | null;
   comptaweb_id?: number | null;
   ouvert_le?: string | null;
+  solde_ouverture_cents?: number | null;
+  solde_ouverture_date?: string | null;
   notes?: string | null;
 }
 
@@ -90,8 +95,8 @@ export async function createCompteBancaire(
   const now = currentTimestamp();
 
   await getDb().prepare(
-    `INSERT INTO comptes_bancaires (id, group_id, code, nom, banque, iban, bic, type_compte, comptaweb_id, statut, ouvert_le, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?, ?)`,
+    `INSERT INTO comptes_bancaires (id, group_id, code, nom, banque, iban, bic, type_compte, comptaweb_id, statut, ouvert_le, solde_ouverture_cents, solde_ouverture_date, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     groupId,
@@ -103,6 +108,8 @@ export async function createCompteBancaire(
     input.type_compte ?? null,
     input.comptaweb_id ?? null,
     input.ouvert_le ?? null,
+    input.solde_ouverture_cents ?? null,
+    input.solde_ouverture_date ?? null,
     input.notes ?? null,
     now,
     now,
@@ -121,6 +128,8 @@ export interface UpdateCompteInput {
   statut?: CompteStatut;
   ouvert_le?: string | null;
   ferme_le?: string | null;
+  solde_ouverture_cents?: number | null;
+  solde_ouverture_date?: string | null;
   notes?: string | null;
 }
 
