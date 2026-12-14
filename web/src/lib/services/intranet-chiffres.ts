@@ -1,6 +1,6 @@
 import { getDb } from '../db';
 import { exerciceBounds, CATEGORIES_HORS_RESULTAT } from './overview';
-import { horsFusionnesSql } from './ecritures-status';
+import { horsReelSql } from './ecritures-status';
 import { pilotageRecettes, type PilotageRecettes } from '../intranet/pilotage-recettes';
 import { lireValorisation, type Valorisation } from '../intranet/valorisation';
 
@@ -81,7 +81,7 @@ async function recettesParCategorie(groupId: string, exercice: string): Promise<
       `SELECT c.name AS categorie, COALESCE(SUM(e.amount_cents), 0) AS total
        FROM ecritures e JOIN categories c ON c.id = e.category_id
        WHERE e.group_id = ? AND e.type = 'recette'
-         AND e.date_ecriture >= ? AND e.date_ecriture <= ?${horsFusionnesSql()}
+         AND e.date_ecriture >= ? AND e.date_ecriture <= ?${horsReelSql()}
          AND e.category_id NOT IN (${exclus})
        GROUP BY c.name`,
     )

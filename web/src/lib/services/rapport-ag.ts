@@ -1,7 +1,7 @@
 import { getDb } from '../db';
 import { formatAmount } from '../format';
 import { exerciceBounds, CATEGORIES_HORS_RESULTAT } from './overview';
-import { horsFusionnesSql } from './ecritures-status';
+import { horsFusionnesSql, horsReelSql } from './ecritures-status';
 import { getBudgetVsReel, type BudgetVsReel } from './budget-vs-reel';
 import { listComptesBancaires, type ComptesContext } from './comptes';
 import { calculerSoldeBaloo } from './soldes-comptes';
@@ -101,7 +101,7 @@ export async function compteDeResultat(groupId: string, exercice: string): Promi
               COALESCE(SUM(CASE WHEN e.type = 'depense' THEN e.amount_cents ELSE 0 END), 0) AS charges,
               COALESCE(SUM(CASE WHEN e.type = 'recette' THEN e.amount_cents ELSE 0 END), 0) AS produits
        FROM ecritures e LEFT JOIN categories c ON c.id = e.category_id
-       WHERE e.group_id = ? AND e.date_ecriture >= ? AND e.date_ecriture <= ?${horsFusionnesSql()}
+       WHERE e.group_id = ? AND e.date_ecriture >= ? AND e.date_ecriture <= ?${horsReelSql()}
          AND (e.category_id IS NULL OR e.category_id NOT IN (${exclus}))
        GROUP BY COALESCE(c.name, ?) ORDER BY categorie`,
     )

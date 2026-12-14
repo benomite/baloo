@@ -1,6 +1,6 @@
 import { getDb, type DbWrapper } from '../db';
 import { exerciceBounds, CATEGORIES_HORS_RESULTAT } from './overview';
-import { horsFusionnesSql } from './ecritures-status';
+import { horsReelSql } from './ecritures-status';
 
 export interface BudgetVsReelTotaux {
   prevu_depenses_cents: number;
@@ -95,7 +95,7 @@ export async function getBudgetVsReel(
               COALESCE(SUM(CASE WHEN e.type = 'depense' THEN e.amount_cents ELSE 0 END), 0) AS dep,
               COALESCE(SUM(CASE WHEN e.type = 'recette' THEN e.amount_cents ELSE 0 END), 0) AS rec
        FROM ecritures e
-       WHERE e.group_id = ? AND e.date_ecriture >= ? AND e.date_ecriture <= ?${horsFusionnesSql()}
+       WHERE e.group_id = ? AND e.date_ecriture >= ? AND e.date_ecriture <= ?${horsReelSql()}
          AND (e.category_id IS NULL OR e.category_id NOT IN (${exclus}))
        GROUP BY e.unite_id`,
     )
