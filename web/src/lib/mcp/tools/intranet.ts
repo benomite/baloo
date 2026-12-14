@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { checkIntranetSession } from '@/lib/intranet/client';
 import { TYPES_PAIEMENT, lirePaiementsFamilles, type TypePaiement } from '@/lib/intranet/paiements';
 import { resteAEncaisser } from '@/lib/intranet/reste-a-encaisser';
+import { lireValorisation } from '@/lib/intranet/valorisation';
 import { pilotageRecettes } from '@/lib/intranet/pilotage-recettes';
 import { rapprocherPaiementsFamilles } from '@/lib/intranet/rapprochement-paiements';
 import { chargerDonneesBaloo } from '@/lib/services/paiements-familles-baloo';
@@ -27,6 +28,21 @@ export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
           content: [{ type: 'text' as const, text: JSON.stringify({ connecte: false, erreur: message }, null, 2) }],
           isError: true,
         };
+      }
+    },
+  );
+
+  server.tool(
+    'intranet_pilotage_valorisation',
+    "Lit dans l'Intranet SGDF (pages de pilotage « Calcul du bénévolat valorisé » et « Calcul de la prestation activités », subvention CAF) les deux montants d'une saison, en centimes, avec les éléments du calcul affichés par chaque page (libellé, quantité, montant). Pour la vue annuelle et l'AG. Lecture seule : n'écrit rien dans l'Intranet, ne stocke rien dans Baloo ; aucune donnée sur les enfants. Lu EN DIRECT dans l'Intranet à chaque appel (lent, pas de cache) ; non paginé ; aucun appel Comptaweb. En erreur (isError) : { erreur }.",
+    { saison: z.string().min(1).describe('Saison telle qu’affichée par l’Intranet, ex. "2025-2026"') },
+    async ({ saison }) => {
+      try {
+        const res = await lireValorisation(saison);
+        return { content: [{ type: 'text' as const, text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: 'text' as const, text: JSON.stringify({ erreur: message }, null, 2) }], isError: true };
       }
     },
   );
