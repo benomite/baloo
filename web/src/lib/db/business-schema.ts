@@ -981,7 +981,34 @@ export async function ensureBusinessSchema(): Promise<void> {
   // d'argent n'attend pas de justificatif.
   await ensureRecettesSansJustifAttendu(db);
 
+  // Déclarations de paiements de familles à l'Intranet (#169).
+  await ensureDeclarationsIntranetSchema(db);
+
   ensured = true;
+}
+
+/**
+ * #169 — Corrections, écartements et statut des propositions de déclaration
+ * à l'Intranet. Une ligne par élément Baloo (dépôt ou ligne bancaire) touché ;
+ * les propositions elles-mêmes se recalculent à chaque appel. Rien de
+ * l'Intranet n'est stocké : famille / montant / mode / date viennent de Baloo
+ * ou de la correction du trésorier.
+ */
+export async function ensureDeclarationsIntranetSchema(db: DbWrapper): Promise<void> {
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS declarations_intranet (
+      group_id TEXT NOT NULL,
+      source TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      statut TEXT NOT NULL DEFAULT 'proposed',
+      famille TEXT,
+      montant_centimes INTEGER,
+      mode TEXT,
+      date TEXT,
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+      PRIMARY KEY (group_id, source, source_id)
+    );
+  `);
 }
 
 /**
