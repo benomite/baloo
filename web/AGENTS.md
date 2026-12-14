@@ -571,6 +571,13 @@ colonnes.
 ### Pas de push sans accord explicite
 Vercel auto-deploy sur push to main. Le user veut valider chaque déploiement → **jamais** `git push origin main` sans confirmation explicite ("push", "vasy push", "ok push"). Commit local OK, push à demander.
 
+### Pas de preview Vercel pour `cook/*` et `epic/*`
+`web/vercel.json` met `git.deploymentEnabled` à `false` pour `cook/*` et `epic/*` : un push ou une PR sur ces branches ne crée plus de déploiement. `main` (production) reste déployée.
+
+Pourquoi : le 2026-12-14, Vercel a signalé le Function Storage (10 Go, plan gratuit) plein à 100 % à cause des previews de la cuisine ; il supprime alors les vieux déploiements, ce qui menace l'Instant Rollback (utilisé pendant la panne #53).
+
+**Ne pas retirer cette règle.** Le test `src/lib/__tests__/vercel-config.test.ts` la garde (règles présentes, `main` non désactivée). Les previews déjà créées se purgent à la main dans le dashboard.
+
 ### Pattern `*.csv` du `.gitignore` ignore les **dossiers**
 Si un segment d'URL contient un `.csv` (ex. `/api/ecritures/export.csv/route.ts`), git **ignore le dossier entier** à cause du pattern global `*.csv` et n'y descend pas pour appliquer une exception. Il n'y a pas de moyen propre de désignorer un dossier dont le nom matche le pattern.
 

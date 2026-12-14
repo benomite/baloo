@@ -124,6 +124,10 @@ Vercel ajoute automatiquement la variable `BLOB_READ_WRITE_TOKEN` au projet. Pas
    ```
 3. Attendre la vérification (TLS auto via Let's Encrypt, ~5 min).
 
+### Pas de preview pour les branches de la cuisine
+
+`web/vercel.json` désactive les déploiements Git des branches `cook/*` et `epic/*` (push et PR) : chaque push construisait une preview complète, et des dizaines de tickets ont rempli le Function Storage (10 Go, plan gratuit) le 2026-12-14. Seul `main` déploie (production) ; la CI et la passe tournent sur GitHub, inchangées. Ne pas retirer cette règle : sans elle le quota se re-sature et Vercel supprime les anciens déploiements, dont ceux qui servent à l'Instant Rollback. Un test (`vercel-config.test.ts`) la garde. Les previews existantes se purgent depuis le dashboard (Deployments).
+
 ### Re-déployer
 
 ```sh
