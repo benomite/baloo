@@ -11,6 +11,7 @@ import { registerPersonneTools } from './tools/personnes';
 import { registerGroupeTools } from './tools/groupes';
 import { registerCompteTools } from './tools/comptes';
 import { registerSoldesComptesTools } from './tools/soldes-comptes';
+import { registerRapportAgTools } from './tools/rapport-ag';
 import { registerCarteTools } from './tools/cartes';
 import { registerNoteTools } from './tools/notes';
 import { registerTodoTools } from './tools/todos';
@@ -108,6 +109,8 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
   // Vague 2 — Comptes + Cartes + Notes + Todos + Budgets (18 tools)
   registerCompteTools(server, ctx);
   registerSoldesComptesTools(server, ctx);
+  // #157 — chiffres du rapport financier de l'AG (lecture seule, base Baloo).
+  registerRapportAgTools(server, ctx);
   registerCarteTools(server, ctx);
   registerNoteTools(server, ctx);
   registerTodoTools(server, ctx);
