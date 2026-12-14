@@ -23,6 +23,8 @@ export {
   parseCaisseGestionHtml,
   parseCaisseListHtml,
 } from './caisse-scrape';
+export { fetchSoldeRapprochement, parseSoldeRapprochementHtml } from './solde-compte-scrape';
+export type { SoldeCompteComptaweb, NatureSoldeComptaweb } from './solde-compte-scrape';
 export type {
   CaisseGestionData,
   CaisseListItem,
