@@ -11,7 +11,9 @@ vi.mock('../valorisation', async (orig) => {
       if (m.fail) throw new Error('Intranet injoignable');
       return {
         saison,
-        benevolat_valorise: { montantCents: 1, elements: [] },
+        benevolat_valorise: real.parseBenevolatValorise(
+          readFileSync(join(__dirname, 'fixtures', 'benevolat-valorise.html'), 'utf8'),
+        ),
         prestation_activites: { montantCents: 2, elements: [] },
       };
     },
@@ -58,6 +60,20 @@ describe('parseurs', () => {
       ],
     });
   });
+  it('ne sort aucun nom d’enfant du tableau de détail', () => {
+    expect(benevolat).toContain('Dupont');
+    const json = JSON.stringify(parseBenevolatValorise(benevolat));
+    for (const nom of ['Dupont', 'Léa', 'Martin', 'Hugo', '2015', '2016']) expect(json).not.toContain(nom);
+  });
+  it('ignore un tableau de personnes même placé avant le calcul et doté d’un total', () => {
+    const html = `<table><tr><th>Enfant</th><th>Jours</th><th>Montant</th></tr>
+      <tr><td>Léa Dupont</td><td>12</td><td>6,00 €</td></tr>
+      <tr><td>Total prestation</td><td>12</td><td>6,00 €</td></tr></table>
+      <table><tr><td>Journées</td><td>3400</td><td></td></tr><tr><td>Total prestation</td><td></td><td>1 700,00 €</td></tr></table>`;
+    const r = parsePrestationActivites(html);
+    expect(r.montantCents).toBe(170000);
+    expect(JSON.stringify(r)).not.toContain('Dupont');
+  });
   it('échoue clairement sans montant', () => {
     expect(() => parsePrestationActivites('<table><tr><td>x</td><td>y</td></tr></table>')).toThrow(/introuvable/);
   });
@@ -93,6 +109,8 @@ describe('intranet_pilotage_valorisation', () => {
     m.fail = false;
     const ok = (await tool().handler({ saison: '2025-2026' })) as { content: { text: string }[] };
     expect(JSON.parse(ok.content[0].text).prestation_activites.montantCents).toBe(2);
+    expect(JSON.parse(ok.content[0].text).benevolat_valorise.montantCents).toBe(1620000);
+    for (const nom of ['Dupont', 'Léa', 'Martin', 'Hugo', '2015', '2016']) expect(ok.content[0].text).not.toContain(nom);
     m.fail = true;
     const ko = (await tool().handler({ saison: '2025-2026' })) as { isError?: boolean; content: { text: string }[] };
     expect(ko.isError).toBe(true);

@@ -48,26 +48,52 @@ function parseQuantite(raw: string): number | null {
  * La ligne de total est celle dont le libellé dit « total », sinon celle qui
  * porte le mot-clé de la page (`motCle`).
  */
+const COLONNE_PERSONNE = /\b(nom|prenom|enfant|jeune|naissance|adherent|beneficiaire|famille)s?\b/;
+
+/** Un tableau de détail (une ligne par personne) : jamais lu. */
+function tableauDePersonnes($: cheerio.CheerioAPI, table: cheerio.Cheerio<any>): boolean {
+  const premiere = table
+    .find('tr')
+    .toArray()
+    .find((tr) => $(tr).closest('table')[0] === table[0]);
+  if (!premiere) return false;
+  return $(premiere)
+    .children('th,td')
+    .toArray()
+    .some((c) => COLONNE_PERSONNE.test(norm(clean($(c).text()))));
+}
+
 export function parseCalcul(html: string, motCle: RegExp): CalculValorise {
   const $ = cheerio.load(html);
-  const lignes: Array<ElementCalcul & { total: boolean; cle: boolean }> = [];
-  $('tr').each((_, tr) => {
-    const cells = $(tr).children('td').toArray();
-    if (cells.length < 2) return;
-    const libelle = clean($(cells[0]).text());
-    if (!libelle) return;
-    let quantite: number | null = null;
-    let montantCents: number | null = null;
-    for (const c of cells.slice(1)) {
-      const t = clean($(c).text());
-      if (!t) continue;
-      if (/[€,]/.test(t) || /^[-−–(]/.test(t)) montantCents = parseMontantCents(t);
-      else quantite = parseQuantite(t);
-    }
-    if (quantite === null && montantCents === null) return;
-    const n = norm(libelle);
-    lignes.push({ libelle, quantite, montantCents, total: /^total/.test(n), cle: motCle.test(n) });
+  type Ligne = ElementCalcul & { total: boolean; cle: boolean };
+  const tableaux: Ligne[][] = [];
+  $('table').each((_, t) => {
+    const table = $(t);
+    if (tableauDePersonnes($, table)) return;
+    const lignes: Ligne[] = [];
+    table.find('tr').each((_, tr) => {
+      if ($(tr).closest('table')[0] !== t) return;
+      const cells = $(tr).children('td').toArray();
+      if (cells.length < 2) return;
+      const libelle = clean($(cells[0]).text());
+      if (!libelle) return;
+      let quantite: number | null = null;
+      let montantCents: number | null = null;
+      for (const c of cells.slice(1)) {
+        const txt = clean($(c).text());
+        if (!txt) continue;
+        if (/[€,]/.test(txt) || /^[-−–(]/.test(txt)) montantCents = parseMontantCents(txt);
+        else quantite = parseQuantite(txt);
+      }
+      if (quantite === null && montantCents === null) return;
+      const n = norm(libelle);
+      lignes.push({ libelle, quantite, montantCents, total: /^total/.test(n), cle: motCle.test(n) });
+    });
+    tableaux.push(lignes);
   });
+  // Seul le tableau du calcul (celui de la ligne de total) est lu.
+  const avec = (f: (l: Ligne) => boolean) => tableaux.find((tb) => tb.some((l) => f(l) && l.montantCents !== null));
+  const lignes = avec((l) => l.total) ?? avec((l) => l.cle) ?? [];
   const total =
     lignes.find((l) => l.total && l.montantCents !== null) ?? lignes.find((l) => l.cle && l.montantCents !== null);
   if (!total || total.montantCents === null) throw new Error('Montant introuvable dans la page de calcul.');
