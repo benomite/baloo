@@ -37,7 +37,7 @@ describe('parseRecettes', () => {
 
 describe('filtrerSaison', () => {
   it('choisit la saison et clique Afficher', async () => {
-    const postFilter = vi.fn(async (p: IntranetPage) => p);
+    const postFilter = vi.fn(async (p: IntranetPage, _spec: unknown) => p);
     await filtrerSaison({ postFilter } as never, page(), '2025-2026');
     expect(postFilter.mock.calls[0][1]).toMatchObject({
       kind: 'search',
