@@ -5,7 +5,7 @@ import { getOverview, currentExercice } from '@/lib/services/overview';
 
 const EXERCICE_RE = /^(\d{4})-(\d{4})$/;
 
-function exerciceValide(s: string): boolean {
+export function exerciceValide(s: string): boolean {
   const m = s.match(EXERCICE_RE);
   return !!m && Number(m[2]) === Number(m[1]) + 1;
 }
