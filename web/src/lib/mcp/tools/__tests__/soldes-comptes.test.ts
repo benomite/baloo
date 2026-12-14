@@ -48,9 +48,9 @@ async function seed(): Promise<void> {
              ('E2', 'g-test', '2026-03-01', 'Courses', 12000, 'depense', 'mirror', NULL),
              ('E6', 'g-test', '2026-02-20', 'Vente en espèces', 8000, 'recette', 'mirror', 'mp-esp'),
              ('E7', 'g-test', '2026-02-21', 'Achat en espèces', 3000, 'depense', 'mirror', 'mp-esp'),
-             ('E3', 'g-test', '2025-12-31', 'Avant ouverture', 99999, 'recette', 'mirror'),
-             ('E4', 'g-test', '2026-04-01', 'Après la date', 77700, 'recette', 'mirror'),
-             ('E5', 'g-test', '2026-02-15', 'Doublon fusionné', 5000, 'recette', 'fusionne');
+             ('E3', 'g-test', '2025-12-31', 'Avant ouverture', 99999, 'recette', 'mirror', NULL),
+             ('E4', 'g-test', '2026-04-01', 'Après la date', 77700, 'recette', 'mirror', NULL),
+             ('E5', 'g-test', '2026-02-15', 'Doublon fusionné', 5000, 'recette', 'fusionne', NULL);
     INSERT INTO mouvements_caisse (id, group_id, date_mouvement, description, amount_cents, type, status)
       VALUES ('CAI-1', 'g-test', '2026-02-10', 'Vente', 2000, 'entree', 'saisi'),
              ('CAI-2', 'g-test', '2026-02-11', 'Achat', -500, 'sortie', 'saisi');
