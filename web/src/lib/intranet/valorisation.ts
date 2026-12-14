@@ -4,6 +4,7 @@
 // centimes ; rien n'est stocké.
 
 import * as cheerio from 'cheerio';
+import type { AnyNode } from 'domhandler';
 import { withIntranet, type IntranetClient, type IntranetPage } from './client';
 import { ALLOWED_PAGES } from './guard';
 import { parseMontantCents } from './reste-a-encaisser';
@@ -51,7 +52,7 @@ function parseQuantite(raw: string): number | null {
 const COLONNE_PERSONNE = /\b(nom|prenom|enfant|jeune|naissance|adherent|beneficiaire|famille)s?\b/;
 
 /** Un tableau de détail (une ligne par personne) : jamais lu. */
-function tableauDePersonnes($: cheerio.CheerioAPI, table: cheerio.Cheerio<any>): boolean {
+function tableauDePersonnes($: cheerio.CheerioAPI, table: cheerio.Cheerio<AnyNode>): boolean {
   const premiere = table
     .find('tr')
     .toArray()
