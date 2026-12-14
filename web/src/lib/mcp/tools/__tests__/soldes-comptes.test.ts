@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createClient } from '@libsql/client';
 import { wrapClient, type DbWrapper } from '@/lib/db';
-import { ensureBusinessSchema } from '@/lib/db/business-schema';
 import { captureTools, parseToolResult } from './test-helpers';
 import { registerSoldesComptesTools } from '../soldes-comptes';
 
@@ -33,6 +32,9 @@ const RAPPROCHEMENT_OK = {
 
 async function seed(): Promise<void> {
   testDb = wrapClient(createClient({ url: 'file::memory:' }));
+  // ensureBusinessSchema mémorise qu'il a tourné : module neuf pour chaque base en mémoire.
+  vi.resetModules();
+  const { ensureBusinessSchema } = await import('@/lib/db/business-schema');
   await ensureBusinessSchema();
   await testDb.exec(`
     INSERT OR IGNORE INTO groupes (id, code, nom) VALUES ('g-test', 'g-test', 'Groupe test');
