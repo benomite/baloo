@@ -205,7 +205,7 @@ export async function controleEcrituresNonRapprochees(
   return {
     cle: 'ecriture_non_rapprochee',
     titre: 'Écritures non rapprochées d’une ligne bancaire',
-    lignes: await ecrituresOu(db, groupId, bornes, 'attend_ligne_bancaire = 1'),
+    lignes: await ecrituresOu(db, groupId, bornes, "status = 'draft' AND attend_ligne_bancaire = 1"),
   };
 }
 
@@ -218,7 +218,7 @@ export async function controleEcrituresBrouillon(
   return {
     cle: 'ecriture_brouillon',
     titre: 'Écritures non validées (brouillon)',
-    lignes: await ecrituresOu(db, groupId, bornes, "status = 'draft'"),
+    lignes: await ecrituresOu(db, groupId, bornes, "status = 'draft' AND COALESCE(attend_ligne_bancaire, 0) = 0"),
   };
 }
 

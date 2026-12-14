@@ -240,7 +240,9 @@ export async function computeClotureExercice(
   // « Non envoyée à Comptaweb » = pas encore matérialisée côté CW, hors
   // brouillons (déjà dans leur propre section : pas de double compte) et hors
   // divergentes (elles existent dans CW, l'écart est un autre sujet).
-  const dejaCompte = new Set(brouillons.lignes.map((l) => l.id));
+  const dejaCompte = new Set(
+    [...brouillons.lignes, ...nonRapprochees.lignes].map((l) => l.id),
+  );
   const nonEnvoyees = miroir[0].lignes.filter(
     (l) => !dejaCompte.has(l.id) && l.detail !== 'statut divergent',
   );

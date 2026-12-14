@@ -138,7 +138,7 @@ describe('cloture_exercice (MCP)', () => {
       'ecritures_non_rapprochees',
       'E1',
       `INSERT INTO ecritures (id, group_id, date_ecriture, description, amount_cents, type, justif_attendu, status, attend_ligne_bancaire)
-         VALUES ('E1', 'g-test', '2025-10-10', 'x', 100, 'depense', 0, 'mirror', 1)`,
+         VALUES ('E1', 'g-test', '2025-10-10', 'x', 100, 'depense', 0, 'draft', 1)`,
     ],
     [
       'ecritures_sans_justif',
@@ -194,6 +194,8 @@ describe('cloture_exercice (MCP)', () => {
         VALUES ('AVANT', 'g-test', '2025-08-31', 'x', 1, 'depense', 1, 'draft'),
                ('APRES', 'g-test', '2026-09-01', 'x', 1, 'depense', 1, 'draft'),
                ('AUTRE', 'other', '2026-01-01', 'x', 1, 'depense', 1, 'draft');
+      INSERT INTO ecritures (id, group_id, date_ecriture, description, amount_cents, type, justif_attendu, status, attend_ligne_bancaire)
+        VALUES ('FUS', 'g-test', '2026-01-02', 'x', 1, 'depense', 0, 'fusionne', 1);
       INSERT INTO remboursements (id, group_id, demandeur, total_cents, date_depense, created_at, status)
         VALUES ('R2', 'g-test', 'X', 500, '2026-03-13', '2026-03-13', 'termine');
     `);
