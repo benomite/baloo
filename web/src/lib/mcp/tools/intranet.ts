@@ -8,6 +8,15 @@ import { lireValorisation } from '@/lib/intranet/valorisation';
 import { pilotageRecettes } from '@/lib/intranet/pilotage-recettes';
 import { rapprocherPaiementsFamilles } from '@/lib/intranet/rapprochement-paiements';
 import { chargerDonneesBaloo } from '@/lib/services/paiements-familles-baloo';
+import type { LigneFamille } from '@/lib/intranet/reste-a-encaisser';
+import {
+  MODES_DECLARATION,
+  chargerCorrections,
+  construireDeclarations,
+  corrigerDeclaration,
+  ecarterDeclaration,
+  periodeSaison,
+} from '@/lib/services/declarations-intranet';
 
 // #112 — Intranet SGDF, lecture seule. Ce tool ne lit aucune donnée métier :
 // il ouvre la session et dit si elle fonctionne.
@@ -113,6 +122,74 @@ export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         return { content: [{ type: 'text' as const, text: JSON.stringify({ erreur: message }, null, 2) }], isError: true };
+      }
+    },
+  );
+
+  const ok = (res: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(res, null, 2) }] });
+  const ko = (err: unknown) => ({
+    content: [{ type: 'text' as const, text: JSON.stringify({ erreur: err instanceof Error ? err.message : String(err) }, null, 2) }],
+    isError: true,
+  });
+  const SOURCES = ['depot_cheques', 'depot_ancv', 'depot_especes', 'ligne_bancaire'] as const;
+
+  server.tool(
+    'intranet_proposer_declarations',
+    "Propose les paiements de familles à déclarer dans l'Intranet SGDF pour une saison : l'argent reçu côté Baloo (dépôts de chèques, de chèques-vacances ANCV, d'espèces ; crédits bancaires de type virement) pour lequel l'Intranet n'a aucun paiement correspondant (même rapprochement que `rapprocher_paiements_familles`, les éléments déjà rapprochés ne sont pas proposés). Chaque proposition : famille (null si inconnue : une remise peut couvrir plusieurs familles), montant en centimes, mode (online / cheque / ancv / especes / virement), date, élément Baloo d'origine (source + source_id), statut (`proposed`) et `raison` (montant, nom de famille reconnu dans le libellé, reste dû par la famille). Les corrections faites par `intranet_corriger_declaration` sont appliquées ; les propositions écartées par `intranet_ecarter_declaration` ne reviennent pas (comptées dans `ecartees`). N'envoie RIEN à l'Intranet. Lit EN DIRECT dans l'Intranet les paiements et le reste à encaisser (lent ; si le reste à encaisser est illisible, les propositions sortent sans lui, `avertissement` le dit) ; dépôts et lignes bancaires viennent de la base Baloo, aucun appel Comptaweb. Seuls famille, montant, date et type de l'Intranet servent au calcul, rien n'en est stocké. Non paginé. En erreur (isError) : { erreur }.",
+    { saison: z.string().min(1).describe('Saison, ex. "2025-2026" (septembre 2025 à août 2026)') },
+    async ({ saison }) => {
+      try {
+        const { du, au } = periodeSaison(saison);
+        const groupId = ctx?.groupId ?? '';
+        const intranet = await lirePaiementsFamilles(du, au);
+        const baloo = await chargerDonneesBaloo(groupId, du, au);
+        let restes: LigneFamille[] = [];
+        let avertissement: string | undefined;
+        try {
+          restes = (await resteAEncaisser(saison)).familles;
+        } catch (e) {
+          avertissement = `Reste à encaisser illisible (${e instanceof Error ? e.message : String(e)}) : propositions sans ce critère.`;
+        }
+        const corrections = await chargerCorrections(groupId);
+        const { declarations, ecartees } = construireDeclarations(intranet.paiements, baloo, du, au, restes, corrections);
+        return ok({ saison, du, au, declarations, total: declarations.length, ecartees, ...(avertissement ? { avertissement } : {}) });
+      } catch (err) {
+        return ko(err);
+      }
+    },
+  );
+
+  server.tool(
+    'intranet_corriger_declaration',
+    "Corrige une proposition de `intranet_proposer_declarations` (famille, montant en centimes, mode, date) ; seuls les champs donnés changent. La correction est gardée dans Baloo et réappliquée aux appels suivants ; corriger une proposition écartée la remet en jeu. Identifie la proposition par `source` + `source_id` (tels que rendus par la proposition). N'écrit rien dans l'Intranet ni dans Comptaweb. Refusé si la proposition est déjà `declared`. En erreur (isError) : { erreur }.",
+    {
+      source: z.enum(SOURCES).describe('Élément Baloo d’origine'),
+      source_id: z.string().min(1),
+      famille: z.string().min(1).optional(),
+      montant_centimes: z.number().int().positive().optional(),
+      mode: z.enum(MODES_DECLARATION).optional(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('AAAA-MM-JJ'),
+    },
+    async ({ source, source_id, famille, montant_centimes, mode, date }) => {
+      try {
+        await corrigerDeclaration(ctx?.groupId ?? '', source, source_id, { famille, montant_centimes, mode, date });
+        return ok({ ok: true, source, source_id, statut: 'proposed' });
+      } catch (err) {
+        return ko(err);
+      }
+    },
+  );
+
+  server.tool(
+    'intranet_ecarter_declaration',
+    "Écarte une proposition de `intranet_proposer_declarations` : elle ne revient pas aux appels suivants (statut `discarded`, gardé dans Baloo, les corrections déjà faites sont conservées). `intranet_corriger_declaration` la remet en jeu. N'écrit rien dans l'Intranet ni dans Comptaweb. Refusé si la proposition est déjà `declared`. En erreur (isError) : { erreur }.",
+    { source: z.enum(SOURCES), source_id: z.string().min(1) },
+    async ({ source, source_id }) => {
+      try {
+        await ecarterDeclaration(ctx?.groupId ?? '', source, source_id);
+        return ok({ ok: true, source, source_id, statut: 'discarded' });
+      } catch (err) {
+        return ko(err);
       }
     },
   );

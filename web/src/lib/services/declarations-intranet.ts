@@ -1,0 +1,194 @@
+// #169 — Propositions de paiements de familles à déclarer à l'Intranet, à
+// partir de l'argent que Baloo a reçu et que l'Intranet ne connaît pas encore
+// (même rapprochement que #117). N'envoie rien à l'Intranet.
+// Les propositions se recalculent à chaque appel ; seules les corrections, les
+// écartements et le statut (`proposed` | `discarded` | `declared`, ce dernier
+// posé par le ticket suivant) sont gardés, dans `declarations_intranet`.
+
+import { getDb } from '../db';
+import {
+  rapprocherPaiementsFamilles,
+  type DonneesBaloo,
+  type ElementBaloo,
+} from '../intranet/rapprochement-paiements';
+import type { PaiementFamille } from '../intranet/paiements';
+import type { LigneFamille } from '../intranet/reste-a-encaisser';
+
+export const MODES_DECLARATION = ['online', 'cheque', 'ancv', 'especes', 'virement'] as const;
+export type ModeDeclaration = (typeof MODES_DECLARATION)[number];
+export type StatutDeclaration = 'proposed' | 'discarded' | 'declared';
+
+export interface Declaration {
+  /** Élément Baloo d'où elle vient (dépôt ou ligne bancaire). */
+  source: ElementBaloo['source'];
+  source_id: string;
+  statut: StatutDeclaration;
+  famille: string | null;
+  montant_centimes: number;
+  mode: ModeDeclaration;
+  date: string;
+  /** « Pourquoi Baloo le pense » : montant, famille reconnue dans le libellé, reste dû… */
+  raison: string;
+  corrigee: boolean;
+}
+
+export interface Correction {
+  source: string;
+  source_id: string;
+  statut: StatutDeclaration;
+  famille: string | null;
+  montant_centimes: number | null;
+  mode: string | null;
+  date: string | null;
+}
+
+const MODE_PAR_SOURCE: Record<ElementBaloo['source'], ModeDeclaration> = {
+  depot_cheques: 'cheque',
+  depot_ancv: 'ancv',
+  depot_especes: 'especes',
+  ligne_bancaire: 'virement',
+};
+const LIBELLE_SOURCE: Record<ElementBaloo['source'], string> = {
+  depot_cheques: 'dépôt de chèques',
+  depot_ancv: 'dépôt de chèques-vacances',
+  depot_especes: "dépôt d'espèces",
+  ligne_bancaire: 'crédit bancaire',
+};
+
+const norm = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+const euros = (c: number) => `${(c / 100).toFixed(2).replace('.', ',')} €`;
+
+/** « 2025-2026 » → septembre 2025 – août 2026. */
+export function periodeSaison(saison: string): { du: string; au: string } {
+  const m = saison.match(/(\d{4})\D+(\d{4})/);
+  if (!m || Number(m[2]) !== Number(m[1]) + 1) throw new Error(`Saison illisible : « ${saison} » (attendu « 2025-2026 »).`);
+  return { du: `${m[1]}-09-01`, au: `${m[2]}-08-31` };
+}
+
+/** Famille dont un nom (≥ 3 lettres, mot entier) figure dans le libellé ; une seule, sinon aucune. */
+function familleDansLibelle(libelle: string, familles: LigneFamille[]): LigneFamille | null {
+  const l = ` ${norm(libelle)} `;
+  const trouvees = familles.filter((f) =>
+    norm(f.famille)
+      .split(' ')
+      .some((w) => w.length >= 3 && l.includes(` ${w} `)),
+  );
+  return trouvees.length === 1 ? trouvees[0] : null;
+}
+
+/** Fonction pure : propositions pour une période. */
+export function construireDeclarations(
+  paiements: PaiementFamille[],
+  baloo: DonneesBaloo,
+  du: string,
+  au: string,
+  restes: LigneFamille[],
+  corrections: Correction[],
+): { declarations: Declaration[]; ecartees: number } {
+  const rapprochement = rapprocherPaiementsFamilles(paiements, baloo, du, au);
+  const items = Object.values(rapprochement.par_type).flatMap((r) => r.baloo_non_declare);
+  const parCle = new Map(corrections.map((c) => [`${c.source}|${c.source_id}`, c]));
+  const out: Declaration[] = [];
+  let ecartees = 0;
+
+  for (const it of items) {
+    const c = parCle.get(`${it.source}|${it.id}`);
+    if (c && c.statut !== 'proposed') {
+      if (c.statut === 'discarded') ecartees++;
+      continue;
+    }
+    const raisons = [
+      `${LIBELLE_SOURCE[it.source]} de ${euros(it.montant_centimes)} le ${it.date}, sans paiement correspondant dans l'Intranet`,
+    ];
+    let famille: string | null = null;
+    if (it.libelle) {
+      const f = familleDansLibelle(it.libelle, restes);
+      if (f) {
+        famille = f.famille;
+        raisons.push(`nom de famille « ${f.famille} » reconnu dans le libellé « ${it.libelle} »`);
+      }
+    }
+    const montant = c?.montant_centimes ?? it.montant_centimes;
+    const familleFinale = c?.famille ?? famille;
+    if (familleFinale) {
+      const reste = restes.find((r) => norm(r.famille) === norm(familleFinale));
+      if (reste && reste.statut === 'du') {
+        raisons.push(
+          reste.soldeCents === montant
+            ? `la famille doit encore exactement ${euros(reste.soldeCents)}`
+            : `la famille doit encore ${euros(reste.soldeCents)}`,
+        );
+      }
+    } else if (it.source !== 'ligne_bancaire') {
+      raisons.push('une remise peut couvrir plusieurs familles : famille à préciser');
+    }
+    out.push({
+      source: it.source,
+      source_id: it.id,
+      statut: 'proposed',
+      famille: familleFinale,
+      montant_centimes: montant,
+      mode: (c?.mode as ModeDeclaration | null | undefined) ?? MODE_PAR_SOURCE[it.source],
+      date: c?.date ?? it.date,
+      raison: raisons.join(' ; '),
+      corrigee: !!c && (c.famille != null || c.montant_centimes != null || c.mode != null || c.date != null),
+    });
+  }
+  out.sort((a, b) => a.date.localeCompare(b.date) || a.source_id.localeCompare(b.source_id));
+  return { declarations: out, ecartees };
+}
+
+export async function chargerCorrections(groupId: string): Promise<Correction[]> {
+  return getDb()
+    .prepare(
+      `SELECT source, source_id, statut, famille, montant_centimes, mode, date
+       FROM declarations_intranet WHERE group_id = ?`,
+    )
+    .all<Correction>(groupId);
+}
+
+export interface Modifs {
+  famille?: string;
+  montant_centimes?: number;
+  mode?: ModeDeclaration;
+  date?: string;
+}
+
+async function upsert(groupId: string, source: string, sourceId: string, statut: StatutDeclaration, m: Modifs) {
+  const db = getDb();
+  const ex = await db
+    .prepare('SELECT statut FROM declarations_intranet WHERE group_id = ? AND source = ? AND source_id = ?')
+    .get<{ statut: StatutDeclaration }>(groupId, source, sourceId);
+  if (ex?.statut === 'declared' && statut !== 'declared') throw new Error("Déjà déclarée à l'Intranet : non modifiable.");
+  if (!ex) {
+    await db
+      .prepare(
+        `INSERT INTO declarations_intranet (group_id, source, source_id, statut, famille, montant_centimes, mode, date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(groupId, source, sourceId, statut, m.famille ?? null, m.montant_centimes ?? null, m.mode ?? null, m.date ?? null);
+    return;
+  }
+  // Corriger une proposition écartée la remet en jeu ; écarter garde les corrections.
+  await db
+    .prepare(
+      `UPDATE declarations_intranet SET statut = ?, famille = COALESCE(?, famille),
+         montant_centimes = COALESCE(?, montant_centimes), mode = COALESCE(?, mode), date = COALESCE(?, date),
+         updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+       WHERE group_id = ? AND source = ? AND source_id = ?`,
+    )
+    .run(statut, m.famille ?? null, m.montant_centimes ?? null, m.mode ?? null, m.date ?? null, groupId, source, sourceId);
+}
+
+export const corrigerDeclaration = (g: string, source: string, id: string, m: Modifs) =>
+  upsert(g, source, id, 'proposed', m);
+export const ecarterDeclaration = (g: string, source: string, id: string) => upsert(g, source, id, 'discarded', {});
+/** Pour le ticket « déclarer » : passe une proposition à `declared`. */
+export const marquerDeclaree = (g: string, source: string, id: string) => upsert(g, source, id, 'declared', {});
