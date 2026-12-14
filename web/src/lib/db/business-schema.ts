@@ -1000,13 +1000,14 @@ export async function ensureDeclarationsIntranetSchema(db: DbWrapper): Promise<v
       group_id TEXT NOT NULL,
       source TEXT NOT NULL,
       source_id TEXT NOT NULL,
+      part INTEGER NOT NULL DEFAULT 0,
       statut TEXT NOT NULL DEFAULT 'proposed',
       famille TEXT,
       montant_centimes INTEGER,
       mode TEXT,
       date TEXT,
       updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-      PRIMARY KEY (group_id, source, source_id)
+      PRIMARY KEY (group_id, source, source_id, part)
     );
   `);
 }

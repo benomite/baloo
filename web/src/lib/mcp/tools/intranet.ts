@@ -166,15 +166,16 @@ export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
     {
       source: z.enum(SOURCES).describe('Élément Baloo d’origine'),
       source_id: z.string().min(1),
+      part: z.number().int().min(0).optional().describe('Rang de la déclaration dans la remise (0 = la première, défaut). Une remise peut couvrir plusieurs familles : une partie supplémentaire (1, 2…) demande famille et montant.'),
       famille: z.string().min(1).optional(),
       montant_centimes: z.number().int().positive().optional(),
       mode: z.enum(MODES_DECLARATION).optional(),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('AAAA-MM-JJ'),
     },
-    async ({ source, source_id, famille, montant_centimes, mode, date }) => {
+    async ({ source, source_id, part, famille, montant_centimes, mode, date }) => {
       try {
-        await corrigerDeclaration(ctx?.groupId ?? '', source, source_id, { famille, montant_centimes, mode, date });
-        return ok({ ok: true, source, source_id, statut: 'proposed' });
+        await corrigerDeclaration(ctx?.groupId ?? '', source, source_id, { famille, montant_centimes, mode, date }, part ?? 0);
+        return ok({ ok: true, source, source_id, part: part ?? 0, statut: 'proposed' });
       } catch (err) {
         return ko(err);
       }
@@ -184,11 +185,11 @@ export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
   server.tool(
     'intranet_ecarter_declaration',
     "Écarte une proposition de `intranet_proposer_declarations` : elle ne revient pas aux appels suivants (statut `discarded`, gardé dans Baloo, les corrections déjà faites sont conservées). `intranet_corriger_declaration` la remet en jeu. N'écrit rien dans l'Intranet ni dans Comptaweb. Refusé si la proposition est déjà `declared`. En erreur (isError) : { erreur }.",
-    { source: z.enum(SOURCES), source_id: z.string().min(1) },
-    async ({ source, source_id }) => {
+    { source: z.enum(SOURCES), source_id: z.string().min(1), part: z.number().int().min(0).optional() },
+    async ({ source, source_id, part }) => {
       try {
-        await ecarterDeclaration(ctx?.groupId ?? '', source, source_id);
-        return ok({ ok: true, source, source_id, statut: 'discarded' });
+        await ecarterDeclaration(ctx?.groupId ?? '', source, source_id, part ?? 0);
+        return ok({ ok: true, source, source_id, part: part ?? 0, statut: 'discarded' });
       } catch (err) {
         return ko(err);
       }
@@ -197,18 +198,20 @@ export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
 
   server.tool(
     'intranet_declarer_paiement',
-    "Déclare dans l'Intranet SGDF (« Enregistrer un règlement de famille ») une proposition de `intranet_proposer_declarations`, identifiée par `source` + `source_id` + `saison`. SANS `confirmer: true` : renvoie seulement le dry run (exactement ce qui sera saisi) et n'envoie RIEN. Avec `confirmer: true` : envoie la déclaration ; si l'Intranet l'accepte, la proposition passe à `declared` dans Baloo (la redéclarer est refusé) ; sinon erreur claire et rien n'est enregistré dans Baloo. Une seule proposition par appel, jamais en lot. Écriture dans l'Intranet : seul le bouton d'enregistrement du règlement est admis, uniquement sur confirmation. Refusé si la famille est inconnue (la corriger d'abord). En erreur (isError) : { erreur }.",
+    "Déclare dans l'Intranet SGDF (« Enregistrer un règlement de famille ») une proposition de `intranet_proposer_declarations`, identifiée par `source` + `source_id` + `saison`. SANS `confirmer: true` : renvoie seulement le dry run (exactement ce qui sera saisi) et un `jeton` (empreinte de ce dry run), et n'envoie RIEN. Avec `confirmer: true` ET ce `jeton` : envoie (sans jeton, ou si la proposition a changé depuis le dry run, refus et rien n'est envoyé) la déclaration ; si l'Intranet l'accepte, la proposition passe à `declared` dans Baloo (la redéclarer est refusé) ; sinon erreur claire et rien n'est enregistré dans Baloo. Une seule proposition par appel, jamais en lot. Écriture dans l'Intranet : seul le bouton d'enregistrement du règlement est admis, uniquement sur confirmation. Refusé si la famille est inconnue (la corriger d'abord). En erreur (isError) : { erreur }.",
     {
       source: z.enum(SOURCES),
       source_id: z.string().min(1),
+      part: z.number().int().min(0).optional().describe('Rang de la déclaration dans la remise (défaut 0)'),
       saison: z.string().min(1).describe('Saison de la proposition, ex. "2025-2026"'),
       confirmer: z.boolean().optional().describe('true = envoyer réellement ; absent/false = dry run'),
+      jeton: z.string().optional().describe('Jeton rendu par le dry run, obligatoire avec confirmer: true'),
     },
-    async ({ source, source_id, saison, confirmer }) => {
+    async ({ source, source_id, part, saison, confirmer, jeton }) => {
       try {
         const groupId = ctx?.groupId ?? '';
         const res = await declarerPaiement(
-          { groupId, source, sourceId: source_id, confirmer: confirmer === true },
+          { groupId, source, sourceId: source_id, part: part ?? 0, confirmer: confirmer === true, jeton },
           {
             trouverProposition: async () => {
               const { du, au } = periodeSaison(saison);
@@ -228,7 +231,7 @@ export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
                 restes,
                 await chargerCorrections(groupId),
               );
-              return declarations.find((d) => d.source === source && d.source_id === source_id) ?? null;
+              return declarations.find((d) => d.source === source && d.source_id === source_id && d.part === (part ?? 0)) ?? null;
             },
           },
         );
