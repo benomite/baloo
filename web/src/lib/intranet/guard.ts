@@ -19,6 +19,8 @@ export const ALLOWED_PAGES = {
   journalStructure: '/Comptabilite/JournalStructure.aspx',
   extractionPaiements: '/Comptabilite/ExtractionPaiements.aspx',
   syntheseJournauxFamille: '/Comptabilite/SyntheseJournauxFamille.aspx',
+  chiffreAffaireAdhesions: '/Comptabilite/ChiffreAffaireAdhesions.aspx',
+  donsLocaux: '/Comptabilite/DonsLocaux.aspx',
 } as const;
 
 export type IntranetPageKey = keyof typeof ALLOWED_PAGES;

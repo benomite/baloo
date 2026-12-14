@@ -966,6 +966,9 @@ export async function ensureBusinessSchema(): Promise<void> {
   // colonnes/table créées plus haut).
   await ensureReconcileSchema(db);
 
+  // Solde d'ouverture des comptes (#153) : base du solde calculé par Baloo.
+  await ensureComptesSoldeOuverture(db);
+
   // Justificatifs obsolètes (besoin terrain 2026-08-17) : retirer une pièce
   // remplacée sans la détruire. APRÈS la table justificatifs.
   await ensureJustificatifsObsolete(db);
@@ -1150,6 +1153,20 @@ export async function ensureJustificatifsObsolete(db: DbWrapper): Promise<void> 
   await db.exec(
     'CREATE INDEX IF NOT EXISTS idx_just_entity_actives ON justificatifs(entity_type, entity_id, obsolete_at)',
   );
+}
+
+// Solde d'ouverture d'un compte (#153) : montant en centimes à une date. Le
+// solde Baloo = ce montant + les mouvements du compte à partir de cette date.
+// Nullable, pas de backfill : sans solde d'ouverture, Baloo ne calcule rien.
+export async function ensureComptesSoldeOuverture(db: DbWrapper): Promise<void> {
+  const cols = await db.prepare('PRAGMA table_info(comptes_bancaires)').all<{ name: string }>();
+  if (cols.length === 0) return;
+  if (!cols.some((c) => c.name === 'solde_ouverture_cents')) {
+    await db.exec('ALTER TABLE comptes_bancaires ADD COLUMN solde_ouverture_cents INTEGER');
+  }
+  if (!cols.some((c) => c.name === 'solde_ouverture_date')) {
+    await db.exec('ALTER TABLE comptes_bancaires ADD COLUMN solde_ouverture_date TEXT');
+  }
 }
 
 export async function ensureReconcileSchema(db: DbWrapper): Promise<void> {
