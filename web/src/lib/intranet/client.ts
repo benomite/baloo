@@ -114,6 +114,28 @@ export class IntranetClient {
     };
   }
 
+  /**
+   * #171 — Seule écriture : le bouton « Enregistrer un règlement de famille »,
+   * avec confirmation explicite (la garde la refuse sinon, avant tout réseau).
+   */
+  async submitWrite(
+    current: IntranetPage,
+    input: { values: Record<string, string>; button: { name: string; value: string } },
+    confirmWrite: boolean,
+  ): Promise<IntranetPage> {
+    const path = ALLOWED_PAGES[current.page];
+    assertRequestAllowed('POST', path, { kind: 'write', control: input.button.name }, { confirmWrite });
+    if (!current.form) throw new Error('Page sans formulaire ASP.NET : envoi impossible.');
+    for (const key of Object.keys(input.values)) {
+      if (!Object.hasOwn(current.form.fields, key) || key === '__EVENTTARGET' || key === '__EVENTARGUMENT') {
+        throw new IntranetForbiddenError(`Valeur refusée (champ absent du formulaire) : ${key}`);
+      }
+    }
+    const res = await rawRequest(this.cookie, 'POST', path, buildPostbackBody(current.form, input));
+    const html = await res.text();
+    return { page: current.page, html, form: safeForm(html) };
+  }
+
   private async post(current: IntranetPage, input: PostbackInput): Promise<Response> {
     const path = ALLOWED_PAGES[current.page];
     const controls = postbackControls(input);

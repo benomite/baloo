@@ -5,7 +5,11 @@
 // écartements et le statut (`proposed` | `discarded` | `declared`, ce dernier
 // posé par le ticket suivant) sont gardés, dans `declarations_intranet`.
 
+import * as cheerio from 'cheerio';
 import { getDb } from '../db';
+import { ALLOWED_PAGES } from '../intranet/guard';
+import { withIntranet, type IntranetClient } from '../intranet/client';
+import { buildReglementFamille } from '../intranet/reglement-famille';
 import {
   rapprocherPaiementsFamilles,
   type DonneesBaloo,
@@ -190,5 +194,94 @@ async function upsert(groupId: string, source: string, sourceId: string, statut:
 export const corrigerDeclaration = (g: string, source: string, id: string, m: Modifs) =>
   upsert(g, source, id, 'proposed', m);
 export const ecarterDeclaration = (g: string, source: string, id: string) => upsert(g, source, id, 'discarded', {});
-/** Pour le ticket « déclarer » : passe une proposition à `declared`. */
+/** Passe une proposition à `declared` (après envoi réussi, #171). */
 export const marquerDeclaree = (g: string, source: string, id: string) => upsert(g, source, id, 'declared', {});
+
+// #171 — Déclaration d'un règlement de famille, sur confirmation explicite.
+
+/** Valeur de la liste « mode » de la page pour chaque mode de proposition. */
+const MODE_PAGE: Record<ModeDeclaration, string> = {
+  online: 'ENLIGNE',
+  cheque: 'AUTRE',
+  ancv: 'AUTRE',
+  especes: 'AUTRE',
+  virement: 'AUTRE',
+};
+
+/** Lit la page rendue après l'envoi : succès explicite, message d'erreur, ou réponse inattendue. */
+export function lireResultatReglement(html: string): { ok: true } | { ok: false; error: string } {
+  const $ = cheerio.load(html);
+  const erreur = $('[id*="lblErreur"], [id*="lblError"], [id*="ValidationSummary"], .alert-danger, .erreur, .error, .field-validation-error')
+    .map((_, el) => $(el).text().replace(/\s+/g, ' ').trim())
+    .get()
+    .filter(Boolean)
+    .join(' ; ');
+  if (erreur) return { ok: false, error: `Refusé par l'Intranet : ${erreur}` };
+  if ($('[id*="lblSucces"], [id*="lblSuccess"], [id*="lblConfirmation"], .alert-success, .succes').text().trim()) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    error:
+      "Réponse inattendue de l'Intranet (ni confirmation ni erreur) : rien n'est marqué déclaré dans Baloo. Vérifier avec `intranet_paiements_familles` avant de réessayer.",
+  };
+}
+
+export interface DeclarerEntree {
+  groupId: string;
+  source: string;
+  sourceId: string;
+  /** Sans `true`, rien n'est envoyé : dry run seulement. */
+  confirmer: boolean;
+}
+
+export interface DeclarerDeps {
+  /** Retrouve la proposition courante (recalculée) ; null si elle n'existe plus. */
+  trouverProposition: () => Promise<Declaration | null>;
+  avec?: <T>(fn: (c: Pick<IntranetClient, 'getPage' | 'submitWrite'>) => Promise<T>) => Promise<T>;
+}
+
+export interface DeclarerResultat {
+  declaree: boolean;
+  dry_run: { lignes: { label: string; valeur: string }[]; lisible: string };
+  message: string;
+}
+
+export async function declarerPaiement(entree: DeclarerEntree, deps: DeclarerDeps): Promise<DeclarerResultat> {
+  const { groupId, source, sourceId, confirmer } = entree;
+  const ex = await getDb()
+    .prepare('SELECT statut FROM declarations_intranet WHERE group_id = ? AND source = ? AND source_id = ?')
+    .get<{ statut: StatutDeclaration }>(groupId, source, sourceId);
+  if (ex?.statut === 'declared') {
+    throw new Error("Déjà déclarée à l'Intranet : refus de la déclarer une seconde fois.");
+  }
+  const p = await deps.trouverProposition();
+  if (!p) throw new Error("Proposition introuvable (écartée, déjà rapprochée dans l'Intranet, ou source inconnue).");
+  if (!p.famille) throw new Error('Famille manquante : la préciser avec `intranet_corriger_declaration` avant de déclarer.');
+  const famille = p.famille;
+
+  const avec = deps.avec ?? withIntranet;
+  return avec(async (client): Promise<DeclarerResultat> => {
+    const page = await client.getPage(ALLOWED_PAGES.reglementFamille);
+    const r = buildReglementFamille(
+      { family: famille, amount: p.montant_centimes / 100, mode: MODE_PAGE[p.mode], date: p.date },
+      page.html,
+    );
+    if (!r.ok) throw new Error(r.error);
+    const dry_run = { lignes: r.dryRun.lines.map((l) => ({ label: l.label, valeur: l.display })), lisible: r.dryRun.readable };
+    if (!confirmer) {
+      return {
+        declaree: false,
+        dry_run,
+        message: "Dry run : rien envoyé. Rappeler avec confirmer: true pour déclarer exactement ceci dans l'Intranet.",
+      };
+    }
+    const values: Record<string, string> = {};
+    for (const l of r.dryRun.lines) values[l.field] = l.value;
+    const apres = await client.submitWrite(page, { values, button: r.dryRun.button }, true);
+    const res = lireResultatReglement(apres.html);
+    if (!res.ok) throw new Error(res.error);
+    await marquerDeclaree(groupId, source, sourceId);
+    return { declaree: true, dry_run, message: "Déclarée dans l'Intranet. Relire `intranet_paiements_familles` pour la voir." };
+  });
+}
