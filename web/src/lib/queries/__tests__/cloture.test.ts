@@ -44,7 +44,8 @@ beforeEach(async () => {
       date_depense TEXT, created_at TEXT, status TEXT
     );
     CREATE TABLE abandons_frais (
-      id TEXT PRIMARY KEY, group_id TEXT, date_depense TEXT, status TEXT
+      id TEXT PRIMARY KEY, group_id TEXT, donateur TEXT, amount_cents INTEGER,
+      date_depense TEXT, status TEXT
     );
   `);
 });

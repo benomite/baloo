@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpContext } from './auth';
 import { registerOverviewTools } from './tools/overview';
+import { registerBudgetVsReelTools } from './tools/budget-vs-reel';
 import { registerQueFaireTools } from './tools/que-faire';
 import { registerEcrituresTools } from './tools/ecritures';
 import { registerEcrituresComptawebTools } from './tools/ecritures-comptaweb';
@@ -9,6 +10,8 @@ import { registerReferenceTools } from './tools/reference';
 import { registerPersonneTools } from './tools/personnes';
 import { registerGroupeTools } from './tools/groupes';
 import { registerCompteTools } from './tools/comptes';
+import { registerSoldesComptesTools } from './tools/soldes-comptes';
+import { registerRapportAgTools } from './tools/rapport-ag';
 import { registerCarteTools } from './tools/cartes';
 import { registerNoteTools } from './tools/notes';
 import { registerTodoTools } from './tools/todos';
@@ -88,6 +91,8 @@ import { registerIntranetPrelevementsTools } from './tools/intranet-prelevements
 export function registerAllTools(server: McpServer, ctx: McpContext): void {
   // Phase 1 — tools historiques (3)
   registerOverviewTools(server, ctx);
+  // #152 — budget prévu vs réel du groupe et de chaque unité (lecture seule).
+  registerBudgetVsReelTools(server, ctx);
   // #74 — que_faire : « que dois-je faire maintenant ? » en un appel.
   registerQueFaireTools(server, ctx);
   registerEcrituresTools(server, ctx);
@@ -103,6 +108,9 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
 
   // Vague 2 — Comptes + Cartes + Notes + Todos + Budgets (18 tools)
   registerCompteTools(server, ctx);
+  registerSoldesComptesTools(server, ctx);
+  // #157 — chiffres du rapport financier de l'AG (lecture seule, base Baloo).
+  registerRapportAgTools(server, ctx);
   registerCarteTools(server, ctx);
   registerNoteTools(server, ctx);
   registerTodoTools(server, ctx);

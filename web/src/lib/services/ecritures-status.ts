@@ -95,3 +95,14 @@ export function horsFusionnesSql(alias = 'e'): string {
 export function isBouclee(status: string): boolean {
   return status === 'mirror';
 }
+
+// Écritures qui ne comptent pas dans un réel ni un résultat : fusionnées,
+// supprimées dans Comptaweb, ou remplacées par leurs ventilations
+// (`agrege_remplace` : seule la ventilation compte, sinon double compte).
+// Même liste que `ECRITURES_EXCLUES` de `soldes-comptes.ts`.
+export const STATUTS_HORS_REEL = ['fusionne', 'supprimee_cw', 'agrege_remplace'] as const satisfies readonly EcritureStatus[];
+
+export function horsReelSql(alias = 'e'): string {
+  const col = alias ? `${alias}.status` : 'status';
+  return ` AND ${col} NOT IN (${STATUTS_HORS_REEL.map((s) => `'${s}'`).join(', ')})`;
+}
