@@ -111,6 +111,26 @@ describe('corrections gardées en base', () => {
     await expect(corrigerDeclaration('g', 'ligne_bancaire', 'l1', { famille: 'X' })).rejects.toThrow();
   });
 
+  it('un dépôt peut porter plusieurs déclarations, chacune avec son statut, sans bloquer les autres', async () => {
+    const ids = async () =>
+      build(await chargerCorrections('g')).declarations
+        .filter((d) => d.source_id === 'dc2')
+        .map((d) => `${d.part}:${d.famille}:${d.montant_centimes}`);
+    await corrigerDeclaration('g', 'depot_cheques', 'dc2', { famille: 'Durand', montant_centimes: 5000 });
+    await corrigerDeclaration('g', 'depot_cheques', 'dc2', { famille: 'Martin', montant_centimes: 3000 }, 1);
+    expect(await ids()).toEqual(['0:Durand:5000', '1:Martin:3000']);
+
+    // La première déclarée ne retire pas la seconde.
+    await marquerDeclaree('g', 'depot_cheques', 'dc2', 0);
+    expect(await ids()).toEqual(['1:Martin:3000']);
+    // Écarter la seconde n'affecte pas la première (toujours déclarée).
+    await ecarterDeclaration('g', 'depot_cheques', 'dc2', 1);
+    expect(await ids()).toEqual([]);
+    await expect(ecarterDeclaration('g', 'depot_cheques', 'dc2', 0)).rejects.toThrow(/déclarée/);
+    // Une partie supplémentaire exige famille et montant.
+    await expect(corrigerDeclaration('g', 'depot_cheques', 'dc2', { date: '2026-10-20' }, 2)).rejects.toThrow(/famille et un montant/);
+  });
+
   it('les corrections d’un groupe ne touchent pas un autre', async () => {
     await ecarterDeclaration('g1', 'depot_cheques', 'dc2');
     expect(await chargerCorrections('g2')).toEqual([]);
