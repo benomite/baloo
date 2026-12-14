@@ -5,6 +5,7 @@ import { checkIntranetSession } from '@/lib/intranet/client';
 import { TYPES_PAIEMENT, lirePaiementsFamilles, type TypePaiement } from '@/lib/intranet/paiements';
 import { resteAEncaisser } from '@/lib/intranet/reste-a-encaisser';
 import { lireValorisation } from '@/lib/intranet/valorisation';
+import { pilotageRecettes } from '@/lib/intranet/pilotage-recettes';
 import { rapprocherPaiementsFamilles } from '@/lib/intranet/rapprochement-paiements';
 import { chargerDonneesBaloo } from '@/lib/services/paiements-familles-baloo';
 
@@ -53,6 +54,21 @@ export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
     async ({ saison }) => {
       try {
         const res = await resteAEncaisser(saison);
+        return { content: [{ type: 'text' as const, text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: 'text' as const, text: JSON.stringify({ erreur: message }, null, 2) }], isError: true };
+      }
+    },
+  );
+
+  server.tool(
+    'intranet_pilotage_recettes',
+    "Chiffre d'affaires des adhésions et dons locaux d'une saison, lus sur les pages de pilotage « Chiffre d'affaire des adhésions » et « Dons locaux » (Intranet SGDF). Renvoie, pour chacun, le total en centimes et le détail par ligne (libellé, montant en centimes). Aucune donnée personnelle (ni enfants, ni donateurs). Lecture seule : n'écrit rien dans l'Intranet et ne stocke rien dans Baloo. Lu EN DIRECT dans l'Intranet à chaque appel (lent, pas de cache) ; non paginé ; aucun appel Comptaweb. En erreur (isError) : { erreur }.",
+    { saison: z.string().min(1).describe('Saison telle qu’affichée par l’Intranet, ex. "2025-2026"') },
+    async ({ saison }) => {
+      try {
+        const res = await pilotageRecettes(saison);
         return { content: [{ type: 'text' as const, text: JSON.stringify(res, null, 2) }] };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

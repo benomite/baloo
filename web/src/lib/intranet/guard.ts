@@ -22,6 +22,8 @@ export const ALLOWED_PAGES = {
   // #156 — pages de pilotage (lecture seule, filtres et exports seulement).
   benevolatValorise: '/Comptabilite/CalculBenevolatValorise.aspx',
   prestationActivites: '/Comptabilite/CalculPrestationActivites.aspx',
+  chiffreAffaireAdhesions: '/Comptabilite/ChiffreAffaireAdhesions.aspx',
+  donsLocaux: '/Comptabilite/DonsLocaux.aspx',
 } as const;
 
 export type IntranetPageKey = keyof typeof ALLOWED_PAGES;
