@@ -111,10 +111,15 @@ describe('declarerPaiement', () => {
 
   it('une seconde déclaration est refusée, sans nouvel envoi', async () => {
     const a = faux(SUCCES);
-    await declarerPaiement(entree(true, await jetonDe(a.deps)), a.deps);
     const b = faux(SUCCES);
-    await expect(declarerPaiement(entree(true, await jetonDe(b.deps)), b.deps)).rejects.toThrow(/Déjà déclarée/);
+    // deux appelants prennent leur jeton avant que l'un des deux ne déclare
+    const jetonA = await jetonDe(a.deps);
+    const jetonB = await jetonDe(b.deps);
+    await declarerPaiement(entree(true, jetonA), a.deps);
+    await expect(declarerPaiement(entree(true, jetonB), b.deps)).rejects.toThrow(/Déjà déclarée/);
     expect(b.envois).toHaveLength(0);
+    // et un dry run après coup refuse aussi
+    await expect(jetonDe(faux(SUCCES).deps)).rejects.toThrow(/Déjà déclarée/);
   });
 
   it("un refus de l'Intranet (message d'erreur) ne change rien", async () => {
