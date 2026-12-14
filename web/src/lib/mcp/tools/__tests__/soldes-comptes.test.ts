@@ -42,9 +42,12 @@ async function seed(): Promise<void> {
       VALUES ('cpt-courant', 'g-test', 'courant', 'Compte courant', 'courant', 791, 'actif', 100000, '2026-01-01'),
              ('cpt-caisse', 'g-test', 'caisse', 'Caisse', 'caisse', 141, 'actif', 5000, '2026-01-01'),
              ('cpt-ferme', 'g-test', 'vieux', 'Ancien', 'courant', 1, 'ferme', 0, '2020-01-01');
-    INSERT INTO ecritures (id, group_id, date_ecriture, description, amount_cents, type, status)
-      VALUES ('E1', 'g-test', '2026-02-01', 'Inscriptions', 30000, 'recette', 'mirror'),
-             ('E2', 'g-test', '2026-03-01', 'Courses', 12000, 'depense', 'mirror'),
+    INSERT INTO modes_paiement (id, name) VALUES ('mp-esp', 'Espèces'), ('mp-vir', 'Virement');
+    INSERT INTO ecritures (id, group_id, date_ecriture, description, amount_cents, type, status, mode_paiement_id)
+      VALUES ('E1', 'g-test', '2026-02-01', 'Inscriptions', 30000, 'recette', 'mirror', 'mp-vir'),
+             ('E2', 'g-test', '2026-03-01', 'Courses', 12000, 'depense', 'mirror', NULL),
+             ('E6', 'g-test', '2026-02-20', 'Vente en espèces', 8000, 'recette', 'mirror', 'mp-esp'),
+             ('E7', 'g-test', '2026-02-21', 'Achat en espèces', 3000, 'depense', 'mirror', 'mp-esp'),
              ('E3', 'g-test', '2025-12-31', 'Avant ouverture', 99999, 'recette', 'mirror'),
              ('E4', 'g-test', '2026-04-01', 'Après la date', 77700, 'recette', 'mirror'),
              ('E5', 'g-test', '2026-02-15', 'Doublon fusionné', 5000, 'recette', 'fusionne');

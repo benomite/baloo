@@ -15,7 +15,7 @@ export const METHODE_CALCUL_BALOO =
   "Solde Baloo = solde d'ouverture du compte (solde_ouverture_cents, valable au solde_ouverture_date) " +
   "+ somme des mouvements du compte datés de la date d'ouverture (incluse) à la date demandée (incluse). " +
   'Caisse : mouvements de caisse non archivés (entrée +, sortie −). ' +
-  "Compte bancaire : écritures hors fusionnées / supprimées dans Comptaweb / agrégats remplacés " +
+  "Compte bancaire : écritures hors fusionnées / supprimées dans Comptaweb / agrégats remplacés / mode « Espèces » (lignes de caisse) " +
   '(recette +, dépense −, dépôt d\'espèces +, retrait d\'espèces −). ' +
   "Les écritures ne sont pas rattachées à un compte précis : elles ne sont comptées que pour l'unique " +
   "compte courant actif du groupe ; pour tout autre compte bancaire ou livret, Baloo ne calcule pas de solde. " +
@@ -83,6 +83,15 @@ async function sommeMouvements(
     return row?.total ?? 0;
   }
   const placeholders = ECRITURES_EXCLUES.map(() => '?').join(', ');
+  // Les écritures en mode « Espèces » sont des lignes de caisse (déjà comptées
+  // via mouvements_caisse) : hors du compte bancaire, comme caisse-comptaweb.ts.
+  const modes = await db.prepare('SELECT id, name FROM modes_paiement').all<{ id: string; name: string }>();
+  const especesIds = modes
+    .filter((m) => m.name.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase() === 'especes')
+    .map((m) => m.id);
+  const horsEspeces = especesIds.length
+    ? `AND (mode_paiement_id IS NULL OR mode_paiement_id NOT IN (${especesIds.map(() => '?').join(', ')}))`
+    : '';
   const row = await db
     .prepare(
       `SELECT COALESCE(SUM(CASE
@@ -92,9 +101,9 @@ async function sommeMouvements(
           WHEN type = 'transfert_interne' AND mode_transfert = 'retrait_especes' THEN -amount_cents
           ELSE 0 END), 0) AS total
        FROM ecritures
-       WHERE group_id = ? AND status NOT IN (${placeholders}) AND date_ecriture >= ? AND date_ecriture <= ?`,
+       WHERE group_id = ? AND status NOT IN (${placeholders}) AND date_ecriture >= ? AND date_ecriture <= ? ${horsEspeces}`,
     )
-    .get<{ total: number }>(groupId, ...ECRITURES_EXCLUES, du, au);
+    .get<{ total: number }>(groupId, ...ECRITURES_EXCLUES, du, au, ...especesIds);
   return row?.total ?? 0;
 }
 
