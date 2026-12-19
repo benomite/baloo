@@ -54,6 +54,7 @@ Le MCP Baloo expose les outils suivants :
 - `export_ecritures_csv` — export CSV des écritures (texte), identique à l'export de la page /ecritures : mêmes colonnes, mêmes filtres, plafond 10 000 lignes.
 - `recherche` — recherche libre sur toutes les tables.
 - `list_categories` / `list_unites` / `list_modes_paiement` / `list_activites` — données de référence.
+- `creer_activite_comptaweb(libelle, categorie, exercice?, dry_run, confirmation)` (#180) — crée une activité dans Comptaweb (Administration > Activités > Ajouter) quand une écriture concerne une activité absente de `list_activites`. D'abord `dry_run=true` (défaut) : aperçu (libellé, catégorie, exercice) + jeton `confirmation` ; refus si le même libellé existe déjà dans Comptaweb (pas de doublon) ou si la catégorie est inconnue (`categories_disponibles`). **Montre l'aperçu et attends l'accord** avant `dry_run=false` + jeton. Ensuite Baloo vérifie que Comptaweb liste l'activité et resynchronise les référentiels : la réponse donne l'`activite` Baloo, utilisable tout de suite dans les brouillons.
 
 **Mémoire structurée (ADR-013)** :
 - `get_groupe` / `update_groupe` — infos du groupe courant.

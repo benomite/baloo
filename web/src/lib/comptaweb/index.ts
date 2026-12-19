@@ -15,6 +15,13 @@ export {
 export type { EcritureDetail } from './ecriture-detail-scrape';
 export { fetchReferentielsCreer, createEcriture } from './ecritures-write';
 export { applyReferentielsSync } from './sync-referentiels-logic';
+export {
+  lireFormulaireActivite,
+  envoyerActivite,
+  activiteExiste,
+  normaliserLibelle,
+} from './activites-write';
+export type { FormulaireActivite } from './activites-write';
 export { fetchCartesProcurement, fetchCartesBancaires, fetchAllCartes } from './cartes-scrape';
 export type { ScrapedCarte, CarteType } from './cartes-scrape';
 export {
