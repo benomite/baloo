@@ -4,7 +4,14 @@
 import * as cheerio from 'cheerio';
 import { clearStoredSession, readStoredSession, writeStoredSession } from '../comptaweb/session-store';
 import { resolveComptawebCredentials } from '../services/comptaweb-credentials';
-import { IntranetSessionExpiredError, intranetBaseUrl, isAuthRedirect, performIntranetLogin } from './auth';
+import {
+  IntranetLoginError,
+  IntranetSessionExpiredError,
+  intranetBaseUrl,
+  isAuthRedirect,
+  performIntranetLogin,
+  resumeIntranetLogin,
+} from './auth';
 import { buildPostbackBody, parseAspNetForm, postbackControls, type AspNetForm } from './aspnet-form';
 import { ALLOWED_PAGES, IntranetForbiddenError, assertRequestAllowed, type IntranetPageKey, type PostbackKind } from './guard';
 
@@ -162,7 +169,16 @@ export async function withIntranet<T>(fn: (client: IntranetClient) => Promise<T>
   } catch (err) {
     if (!(err instanceof IntranetSessionExpiredError)) throw err;
     clearStoredSession(SESSION_KEY);
-    return fn(new IntranetClient(await openCookie()));
+    try {
+      return await fn(new IntranetClient(await openCookie()));
+    } catch (again) {
+      if (!(again instanceof IntranetSessionExpiredError)) throw again;
+      clearStoredSession(SESSION_KEY);
+      throw new IntranetLoginError(
+        'page_changee',
+        "La connexion à auth.sgdf.fr a abouti mais l'Intranet renvoie encore vers la page de connexion : le retour de connexion a peut-être changé. En attendant, donne une session ouverte à `intranet_connexion` avec `cookie`.",
+      );
+    }
   }
 }
 
@@ -178,4 +194,35 @@ export function parseIdentity(html: string): { groupe: string | null; utilisateu
 
 export async function checkIntranetSession(): Promise<{ groupe: string | null; utilisateur: string | null }> {
   return withIntranet(async (client) => parseIdentity((await client.getPage('/')).html));
+}
+
+/**
+ * #181 — Ouvre la session Intranet :
+ * - `cookie` : réutilise une session ouverte dans un navigateur (vérifiée avant d'être gardée) ;
+ * - `code` : termine la connexion arrêtée sur la demande de double authentification ;
+ * - rien : session gardée, sinon connexion avec les identifiants SGDF.
+ */
+export async function connecterIntranet(
+  opts: { code?: string; cookie?: string } = {},
+): Promise<{ groupe: string | null; utilisateur: string | null }> {
+  if (opts.cookie) {
+    const cookie = opts.cookie.trim().replace(/^cookie:\s*/i, '');
+    let id: { groupe: string | null; utilisateur: string | null };
+    try {
+      id = parseIdentity((await new IntranetClient(cookie).getPage('/')).html);
+    } catch (err) {
+      if (!(err instanceof IntranetSessionExpiredError)) throw err;
+      throw new IntranetLoginError(
+        'session_invalide',
+        "Le cookie donné n'ouvre pas l'Intranet (session fermée ou expirée) : recopie l'en-tête Cookie d'une page intranet.sgdf.fr ouverte dans ton navigateur.",
+      );
+    }
+    writeStoredSession(SESSION_KEY, { cookieHeader: cookie, capturedAt: new Date().toISOString() });
+    return id;
+  }
+  if (opts.code) {
+    const result = await resumeIntranetLogin(opts.code);
+    writeStoredSession(SESSION_KEY, { cookieHeader: result.cookieHeader, capturedAt: result.capturedAt });
+  }
+  return checkIntranetSession();
 }

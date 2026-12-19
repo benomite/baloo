@@ -39,6 +39,24 @@ export class CookieJar {
     this.byDomain.get(domain)!.set(name, value);
   }
 
+  /** Tous les cookies, pour reprendre un flow plus tard (#181 : code de double authentification). */
+  entries(): Array<{ domain: string; name: string; value: string }> {
+    const out: Array<{ domain: string; name: string; value: string }> = [];
+    for (const [domain, cookies] of this.byDomain) {
+      for (const [name, value] of cookies) out.push({ domain, name, value });
+    }
+    return out;
+  }
+
+  static fromEntries(entries: Array<{ domain: string; name: string; value: string }>): CookieJar {
+    const jar = new CookieJar();
+    for (const { domain, name, value } of entries) {
+      if (!jar.byDomain.has(domain)) jar.byDomain.set(domain, new Map());
+      jar.byDomain.get(domain)!.set(name, value);
+    }
+    return jar;
+  }
+
   header(hostname: string): string {
     const pairs: string[] = [];
     for (const [domain, cookies] of this.byDomain) {

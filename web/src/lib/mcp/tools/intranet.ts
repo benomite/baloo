@@ -1,7 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpContext } from '../auth';
 import { z } from 'zod';
-import { checkIntranetSession } from '@/lib/intranet/client';
+import { connecterIntranet } from '@/lib/intranet/client';
+import { IntranetLoginError } from '@/lib/intranet/auth';
 import { TYPES_PAIEMENT, lirePaiementsFamilles, type TypePaiement } from '@/lib/intranet/paiements';
 import { resteAEncaisser } from '@/lib/intranet/reste-a-encaisser';
 import { lireValorisation } from '@/lib/intranet/valorisation';
@@ -24,18 +25,23 @@ import {
 export function registerIntranetTools(server: McpServer, ctx?: McpContext) {
   server.tool(
     'intranet_connexion',
-    "Se connecte à l'Intranet SGDF (même compte que Comptaweb) et dit si la session fonctionne (groupe, utilisateur). Lecture seule : ne lit aucune donnée métier et n'écrit rien, ni dans l'Intranet ni dans la base. La session est réutilisée jusqu'à expiration. Appel en direct à chaque fois. Renvoie { connecte: true, … } ou, en erreur (isError), { connecte: false, erreur }.",
-    {},
-    async () => {
+    "Se connecte à l'Intranet SGDF (même compte que Comptaweb) et dit si la session fonctionne (groupe, utilisateur). Lecture seule : ne lit aucune donnée métier et n'écrit rien, ni dans l'Intranet ni dans la base ; seule la session (cookie) est gardée sur le serveur et réutilisée jusqu'à expiration. Appel en direct à chaque fois. Si auth.sgdf.fr demande un code de double authentification (raison `code_demande`), demande le code à l'utilisateur et relance avec `code` dans les 10 minutes. `cookie` : réutilise une session ouverte dans un navigateur (en-tête Cookie d'une page intranet.sgdf.fr), vérifiée avant d'être gardée. Renvoie { connecte: true, groupe, utilisateur } ou, en erreur (isError), { connecte: false, raison, etape, erreur } ; raison : identifiants_refuses, code_demande, action_demandee (à faire dans un navigateur), page_changee (le client doit être adapté), session_invalide (cookie refusé), injoignable.",
+    {
+      code: z.string().min(1).optional().describe('Code de double authentification demandé par auth.sgdf.fr'),
+      cookie: z.string().min(1).optional().describe("En-tête Cookie d'une session Intranet ouverte dans un navigateur"),
+    },
+    async (input) => {
       try {
-        const id = await checkIntranetSession();
+        const id = await connecterIntranet({ code: input?.code, cookie: input?.cookie });
         return {
           content: [{ type: 'text' as const, text: JSON.stringify({ connecte: true, ...id }, null, 2) }],
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+        const detail =
+          err instanceof IntranetLoginError ? { raison: err.raison, etape: err.etape } : {};
         return {
-          content: [{ type: 'text' as const, text: JSON.stringify({ connecte: false, erreur: message }, null, 2) }],
+          content: [{ type: 'text' as const, text: JSON.stringify({ connecte: false, ...detail, erreur: message }, null, 2) }],
           isError: true,
         };
       }
