@@ -31,6 +31,7 @@ import {
   type SyncDraftOptions,
   type SyncDraftResult,
 } from './drafts';
+import { imputationTransfert } from './transfert-interne-ventilation';
 
 export interface PushBrouillonContext {
   groupId: string;
@@ -115,16 +116,19 @@ export async function construireApercu(e: Ecriture): Promise<ApercuEnvoi> {
   const total = lignes.reduce((s, l) => s + l.amount_cents, 0);
   const transfert = e.type === 'transfert_interne';
 
-  const ventilations: ApercuVentilation[] = transfert
-    ? []
-    : await Promise.all(
-        lignes.map(async (l) => ({
-          montant: formatAmount(l.amount_cents),
-          nature: await nom('categories', l.category_id),
-          unite: await nom('unites', l.unite_id),
-          activite: await nom('activites', l.activite_id),
-        })),
-      );
+  // Transfert interne : la ventilation envoyée est celle du brouillon,
+  // complétée par les valeurs par défaut (cf. transfert-interne-ventilation).
+  const lignesEnvoyees = transfert
+    ? [{ amount_cents: total, ...(await imputationTransfert(db, e.group_id, lignes[0])) }]
+    : lignes;
+  const ventilations: ApercuVentilation[] = await Promise.all(
+    lignesEnvoyees.map(async (l) => ({
+      montant: formatAmount(l.amount_cents),
+      nature: await nom('categories', l.category_id),
+      unite: await nom('unites', l.unite_id),
+      activite: await nom('activites', l.activite_id),
+    })),
+  );
   const justifs = await db
     .prepare(
       `SELECT original_filename FROM justificatifs

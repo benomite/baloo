@@ -83,6 +83,47 @@ async function lookupCarte(id: string | null | undefined): Promise<CarteRow | nu
   return row ?? null;
 }
 
+// Résolution par ligne : N ventilations Baloo → N ventilations CW. Throws si
+// une imputation ou son équivalent Comptaweb manque.
+async function resoudreVentilations(
+  lignes: EcriturePayload['ventilations'],
+  exercice: string,
+  luComptawebId: NonNullable<ResolveDeps['lookupComptawebId']>,
+): Promise<CreateEcritureInput['ventilations']> {
+  const ventilations: CreateEcritureInput['ventilations'] = [];
+  for (let i = 0; i < lignes.length; i++) {
+    const v = lignes[i];
+    const [natureCw, activiteCw, uniteCw] = await Promise.all([
+      luComptawebId('categories', v.category_id, exercice),
+      luComptawebId('activites', v.activite_id, exercice),
+      luComptawebId('unites', v.unite_id, exercice),
+    ]);
+
+    const missing: string[] = [];
+    if (!v.category_id) missing.push('catégorie');
+    else if (natureCw === null) missing.push('mapping CW de la catégorie');
+    if (!v.activite_id) missing.push('activité');
+    else if (activiteCw === null) missing.push(`mapping CW de l'activité pour l'exercice ${exercice}`);
+    if (!v.unite_id) missing.push('unité');
+    else if (uniteCw === null) missing.push(`mapping CW de l'unité pour l'exercice ${exercice}`);
+
+    if (missing.length > 0) {
+      throw new Error(
+        `Ventilation ${i + 1} — il manque : ${missing.join(', ')}. ` +
+        `Mappe les référentiels (bouton « Synchroniser les configs ») ou utilise "Tout copier".`,
+      );
+    }
+
+    ventilations.push({
+      montant: centsToMontantFr(v.amount_cents),
+      natureId: String(natureCw),
+      activiteId: String(activiteCw),
+      brancheprojetId: String(uniteCw),
+    });
+  }
+  return ventilations;
+}
+
 export interface ResolveDeps {
   /** Override pour tests : remplace le lookup BDD pour `comptaweb_id`. */
   lookupComptawebId?: (
@@ -113,9 +154,11 @@ export async function buildCwInputFromPayload(
   const exercice = exerciceCodeForDate(payload.date_ecriture);
 
   // Transfert interne (#51) : le formulaire Comptaweb « Transfert interne à la
-  // structure » ne demande que le mode (Caisse (dépôt) / (retrait) /
-  // (transfert)), la date, le montant, l'intitulé et le n° de pièce. Ni
-  // nature, ni activité, ni branche, ni carte. Tiers : « Mon groupe ».
+  // structure » prend le mode (Caisse (dépôt) / (retrait) / (transfert)), la
+  // date, le montant, l'intitulé et le n° de pièce, sans carte ni mode de
+  // paiement. Tiers : « Mon groupe ». Sa ventilation (nature, activité,
+  // branche) est attendue par Comptaweb : envoyée quand le payload la porte
+  // (cf. transfert-interne-ventilation.ts).
   if (payload.type === 'transfert_interne') {
     if (!payload.mode_transfert) {
       throw new Error(
@@ -134,7 +177,9 @@ export async function buildCwInputFromPayload(
       comptebancaireId: DEFAULT_COMPTE_BANCAIRE_ID,
       tiersCategId: TIERS_CATEG_MON_GROUPE,
       tiersStructureId: DEFAULT_TIERS_STRUCTURE_ID,
-      ventilations: [],
+      ventilations: payload.ventilations?.length
+        ? await resoudreVentilations(payload.ventilations, exercice, luComptawebId)
+        : [],
     };
   }
 
@@ -166,38 +211,7 @@ export async function buildCwInputFromPayload(
     );
   }
 
-  // Résolution par ligne : N ventilations Baloo → N ventilations CW.
-  const ventilations: CreateEcritureInput['ventilations'] = [];
-  for (let i = 0; i < payload.ventilations.length; i++) {
-    const v = payload.ventilations[i];
-    const [natureCw, activiteCw, uniteCw] = await Promise.all([
-      luComptawebId('categories', v.category_id, exercice),
-      luComptawebId('activites', v.activite_id, exercice),
-      luComptawebId('unites', v.unite_id, exercice),
-    ]);
-
-    const missing: string[] = [];
-    if (!v.category_id) missing.push('catégorie');
-    else if (natureCw === null) missing.push('mapping CW de la catégorie');
-    if (!v.activite_id) missing.push('activité');
-    else if (activiteCw === null) missing.push(`mapping CW de l'activité pour l'exercice ${exercice}`);
-    if (!v.unite_id) missing.push('unité');
-    else if (uniteCw === null) missing.push(`mapping CW de l'unité pour l'exercice ${exercice}`);
-
-    if (missing.length > 0) {
-      throw new Error(
-        `Ventilation ${i + 1} — il manque : ${missing.join(', ')}. ` +
-        `Mappe les référentiels (bouton « Synchroniser les configs ») ou utilise "Tout copier".`,
-      );
-    }
-
-    ventilations.push({
-      montant: centsToMontantFr(v.amount_cents),
-      natureId: String(natureCw),
-      activiteId: String(activiteCw),
-      brancheprojetId: String(uniteCw),
-    });
-  }
+  const ventilations = await resoudreVentilations(payload.ventilations, exercice, luComptawebId);
 
   const carte = await luCarte(payload.carte_id);
   const cartebancaireId =
