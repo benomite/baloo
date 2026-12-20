@@ -46,16 +46,16 @@ describe('buildCwInputFromPayload — ventilation d’un transfert interne', () 
     const input = await buildCwInputFromPayload(
       {
         date_ecriture: '2026-11-09',
-        description: 'Dépôt billets',
-        amount_cents: 73500,
+        description: 'Dépôt espèces',
+        amount_cents: 50000,
         type: 'transfert_interne',
         mode_transfert: 'depot_especes',
-        ventilations: [{ amount_cents: 73500, category_id: 'cat-depot-especes', activite_id: 'act-annee', unite_id: 'u-gr' }],
+        ventilations: [{ amount_cents: 50000, category_id: 'cat-depot-especes', activite_id: 'act-annee', unite_id: 'u-gr' }],
       },
       { lookupComptawebId: async (_t, id) => (id ? ids[id] ?? null : null), lookupCarte: async () => null },
     );
     expect(input.ventilations).toEqual([
-      { montant: '735,00', natureId: '20', activiteId: '1001727', brancheprojetId: '904000' },
+      { montant: '500,00', natureId: '20', activiteId: '1001727', brancheprojetId: '904000' },
     ]);
   });
 });
