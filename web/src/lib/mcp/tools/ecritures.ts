@@ -155,8 +155,13 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
       'unité, ni activité, ni mode de paiement, ni justificatif, et sort des totaux. Lie-le ensuite à la caisse :',
       'rapprocher_depot_especes (dépôt) ou rapprocher_retrait_especes (retrait), ou crée l\'opération avec',
       'create_depot_especes / create_retrait_especes en passant `ecriture_id`.',
+      'CATÉGORIE TIERS (#189) : `tiers_categ` = libellé exact de l\'option Comptaweb (ex. « Boutique (scoutik) »,',
+      '« Mon territoire », « Echelon National » ; liste : cw_referentiels_creer_ecriture, clé tierscateg), et',
+      '`tiers_structure` pour les tiers qui demandent une structure (Groupe de mon territoire, Autre territoire…).',
+      'Sans choix, l\'envoi prend le tiers proposé d\'après le libellé bancaire, sinon « Autre : pas structure SGDF » ;',
+      'chaîne vide = retirer le choix. L\'aperçu de push_brouillon_comptaweb montre le tiers retenu. Ignoré pour un transfert interne.',
       'Renvoie { ok, applied, not_applied, ecriture: { id, status, type, mode_transfert, category_id, unite_id, activite_id,',
-      'mode_paiement_id, carte_id, notes, justif_attendu } }. Écrit dans Baloo uniquement (aucun appel Comptaweb).',
+      'mode_paiement_id, carte_id, tiers_categ, tiers_structure, notes, justif_attendu } }. Écrit dans Baloo uniquement (aucun appel Comptaweb).',
     ].join(' '),
     {
       id: z.string().describe('ID de l\'écriture (ex: DEP-2026-001 ou REC-2026-005)'),
@@ -178,6 +183,14 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
         .nullable()
         .optional()
         .describe('Mode du transfert interne (avec type="transfert_interne") : dépôt, retrait ou transfert d\'espèces.'),
+      tiers_categ: z
+        .string()
+        .optional()
+        .describe('Catégorie tiers Comptaweb, libellé exact de l\'option (ex: "Boutique (scoutik)", "Echelon National"). "" = retirer le choix.'),
+      tiers_structure: z
+        .string()
+        .optional()
+        .describe('Structure tiers Comptaweb (libellé), pour les catégories qui en demandent une. "" = retirer.'),
       // Champs Baloo-only : modifiables quel que soit le statut.
       notes: z.string().nullable().optional(),
       justif_attendu: z.union([z.boolean(), z.literal(0), z.literal(1)]).optional(),
@@ -233,6 +246,8 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
                   activite_id: updated.activite_id,
                   mode_paiement_id: updated.mode_paiement_id,
                   carte_id: updated.carte_id,
+                  tiers_categ: updated.tiers_categ ?? null,
+                  tiers_structure: updated.tiers_structure ?? null,
                   notes: updated.notes,
                   justif_attendu: updated.justif_attendu,
                 },

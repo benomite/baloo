@@ -121,6 +121,10 @@ export interface Ecriture {
   // Libellé bancaire brut figé à la génération d'un brouillon depuis la banque
   // (null si saisie manuelle). Sert au nudge « titre à renommer » + rapprochement.
   libelle_origine: string | null;
+  // Catégorie / structure tiers Comptaweb choisies (#189), par libellé
+  // d'option. Null = pas de choix (proposition par libellé, sinon défaut).
+  tiers_categ?: string | null;
+  tiers_structure?: string | null;
   // Brouillon absorbé (status 'fusionne') : id de l'écriture qui l'a absorbé.
   fusionne_dans_id?: string | null;
   // Écriture annoncée (créée avant sa ligne bancaire, #70) : 1 tant qu'elle

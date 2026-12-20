@@ -48,6 +48,16 @@ export function registerEcrituresComptawebTools(server: McpServer, ctx: McpConte
       numero_piece: z.string().optional(),
       notes: z.string().optional(),
       justif_attendu: z.boolean().optional().describe('Par défaut : oui pour une dépense, non pour une recette'),
+      tiers_categ: z
+        .string()
+        .optional()
+        .describe(
+          'Catégorie tiers Comptaweb, libellé exact de l’option (ex: "Boutique (scoutik)", "Mon territoire", "Echelon National" ; liste : cw_referentiels_creer_ecriture). Sans choix : « Autre : pas structure SGDF ».',
+        ),
+      tiers_structure: z
+        .string()
+        .optional()
+        .describe('Structure tiers Comptaweb (libellé), pour les catégories qui en demandent une (Groupe de mon territoire, Autre territoire…).'),
     },
     async (params) => {
       try {
@@ -69,7 +79,9 @@ export function registerEcrituresComptawebTools(server: McpServer, ctx: McpConte
       "Valide un brouillon bancaire (draft) et le crée dans Comptaweb, en deux temps.",
       "1) dry_run=true (défaut) : aperçu, RIEN n'est créé. Valide le brouillon comme le bouton « Valider » de l'app",
       "(nature, unité, activité, mode et leurs correspondances Comptaweb pour l'exercice de la date) et rend `apercu` :",
-      'nature, unité, activité, mode, montant, date, titre, n° de pièce et justificatifs — exactement ce qui sera créé —',
+      'nature, unité, activité, mode, montant, date, titre, n° de pièce, justificatifs et `tiers` (catégorie tiers Comptaweb :',
+      'choisie sur le brouillon, proposée d\'après le libellé bancaire avec sa raison, ou « Autre : pas structure SGDF » par défaut ;',
+      'à changer avec update_ecriture(tiers_categ)) — exactement ce qui sera créé —',
       'plus un jeton `confirmation`. Montre cet aperçu à l\'utilisateur et attends son accord explicite.',
       "2) dry_run=false + confirmation=<jeton de l'aperçu> : envoi réel. Refusé sans jeton, ou si le brouillon a changé",
       "depuis l'aperçu. Après l'envoi l'écriture est en pending_sync ; le sync_run suivant la reconnaît comme la ligne",

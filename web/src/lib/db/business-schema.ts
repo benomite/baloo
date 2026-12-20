@@ -67,6 +67,12 @@ const ECRITURES_COLUMNS_DDL = `
   -- libelle_origine → « à renommer »), (b) référence de rapprochement. Null
   -- pour les écritures saisies manuellement.
   libelle_origine TEXT,
+  -- Catégorie tiers envoyée à Comptaweb (#189) : libellés des options du
+  -- formulaire Comptaweb (« Boutique (scoutik) », « Echelon National »…),
+  -- résolus en id à l envoi. Null = pas de choix (proposition par libellé
+  -- bancaire, sinon « Autre : pas structure SGDF »).
+  tiers_categ TEXT,
+  tiers_structure TEXT,
   -- Fusion de brouillons (ticket #49) : sur un brouillon absorbé (status
   -- 'fusionne'), id de l écriture qui l a absorbé. Null sinon.
   fusionne_dans_id TEXT,
@@ -977,6 +983,9 @@ export async function ensureBusinessSchema(): Promise<void> {
   // ciblé des brouillons bancaires encore bruts. APRÈS la table ecritures.
   await ensureEcrituresLibelleOrigine(db);
 
+  // Catégorie tiers choisie sur le brouillon (#189).
+  await ensureEcrituresTiers(db);
+
   // Recettes sans justif attendu (demande terrain 2026-06-30) : une entrée
   // d'argent n'attend pas de justificatif.
   await ensureRecettesSansJustifAttendu(db);
@@ -1070,6 +1079,24 @@ export async function ensureEcrituresLibelleOrigine(db: DbWrapper): Promise<void
         OR description LIKE '% VIR %'
       )
   `);
+}
+
+/**
+ * #189 — Catégorie tiers envoyée à Comptaweb, choisie sur le brouillon :
+ * `ecritures.tiers_categ` et `ecritures.tiers_structure`, LIBELLÉS des options
+ * du formulaire Comptaweb (résolus en id au moment de l'envoi, aucun id figé).
+ * Null = pas de choix : proposition d'après le libellé bancaire, sinon le
+ * tiers par défaut. ALTER nullable après détection PRAGMA ; idempotente.
+ * Exportée pour les tests.
+ */
+export async function ensureEcrituresTiers(db: DbWrapper): Promise<void> {
+  const cols = await db.prepare('PRAGMA table_info(ecritures)').all<{ name: string }>();
+  if (cols.length === 0) return; // table pas encore créée (BDD vierge : CREATE l'inclut)
+  for (const col of ['tiers_categ', 'tiers_structure']) {
+    if (!cols.some((c) => c.name === col)) {
+      await db.exec(`ALTER TABLE ecritures ADD COLUMN ${col} TEXT`);
+    }
+  }
 }
 
 /**

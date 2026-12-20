@@ -9,11 +9,10 @@
 //
 // Raccourcis pris (à documenter pour Task 9+) :
 //
-//  - **tiersCategId = 10 ("Autre : pas structure SGDF")** par défaut.
-//    Cf. `drafts.ts` qui fait pareil. Cas nominal pour toute écriture
-//    Baloo (dépense fournisseur, recette famille, frais bancaires).
-//    Mouvements internes "Mon groupe" (4) nécessiteront une refonte —
-//    pas dans le scope V1.
+//  - **Catégorie tiers** : celle choisie (`tiers_categ`, libellé résolu au
+//    POST dans le formulaire du jour, #189), sinon 10 ("Autre : pas
+//    structure SGDF"), cas nominal (dépense fournisseur, recette famille,
+//    frais bancaires). Transfert interne : "Mon groupe" (4).
 //
 //  - **comptebancaireId = DEFAULT_COMPTE_BANCAIRE_ID** (791 = compte
 //    courant du groupe Val de Saône). Multi-groupes nécessiteront un
@@ -32,11 +31,11 @@ import { loadConfig } from '../comptaweb/auth';
 import { getDb } from '../db';
 import { lookupReferentielCwId } from '../comptaweb/sync-referentiels-logic';
 import { exerciceCodeForDate } from './exercices-affichage';
+import { tiersAEnvoyer, tiersPourInput } from './tiers-comptaweb';
 import type { ComptawebConfig, CreateEcritureInput } from '../comptaweb/types';
 import type { CwScraper, EcriturePayload } from './ecritures-create';
 
 // Cf. drafts.ts : valeurs validées en prod pour le groupe Val de Saône.
-const DEFAULT_TIERS_CATEG_ID = '10'; // "Autre : pas structure SGDF"
 const DEFAULT_TIERS_STRUCTURE_ID = '';
 // « Mon groupe » : catégorie de tiers des mouvements internes purs (les
 // transferts internes apparaissent avec elle dans la caisse Comptaweb).
@@ -219,8 +218,12 @@ export async function buildCwInputFromPayload(
     comptebancaireId: DEFAULT_COMPTE_BANCAIRE_ID,
     cartebancaireId,
     carteprocurementId,
-    tiersCategId: DEFAULT_TIERS_CATEG_ID,
-    tiersStructureId: DEFAULT_TIERS_STRUCTURE_ID,
+    // Le choix porté par le payload, sinon le défaut historique. Pas de
+    // proposition par libellé ici : une création directe n'a pas de ligne
+    // bancaire (la proposition vit dans `syncDraftToComptaweb`).
+    ...tiersPourInput(
+      tiersAEnvoyer({ tiers_categ: payload.tiers_categ, tiers_structure: payload.tiers_structure }),
+    ),
     ventilations,
   };
 }

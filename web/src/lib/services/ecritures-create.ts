@@ -97,6 +97,11 @@ export interface EcriturePayload {
   carte_id?: string | null;
   notes?: string | null;
   justif_attendu?: 0 | 1 | boolean;
+  // #189 — Catégorie / structure tiers Comptaweb, par libellé d'option.
+  // Absente : « Autre : pas structure SGDF » (défaut historique). Ignorée
+  // pour un transfert interne (toujours « Mon groupe »).
+  tiers_categ?: string | null;
+  tiers_structure?: string | null;
   ventilations: VentilationInput[];
 }
 
