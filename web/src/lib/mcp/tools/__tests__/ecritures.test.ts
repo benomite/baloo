@@ -6,6 +6,7 @@ const listEcrituresMock = vi.fn();
 const updateEcritureMock = vi.fn();
 const batchUpdateEcrituresMock = vi.fn();
 const ventilateDraftMock = vi.fn();
+const sortirMock = vi.fn();
 
 vi.mock('@/lib/services/ecritures', () => ({
   listEcritures: (...args: unknown[]) => listEcrituresMock(...args),
@@ -18,6 +19,7 @@ vi.mock('@/lib/services/ecritures-ventilate', async (orig) => {
   return {
     ...actual,
     ventilateDraft: (...args: unknown[]) => ventilateDraftMock(...args),
+    sortirDuGroupeVentilation: (...args: unknown[]) => sortirMock(...args),
   };
 });
 
@@ -54,6 +56,7 @@ describe('ecritures tools (Vague 4 — étendus)', () => {
       'export_ecritures_csv',
       'fusionner_brouillons',
       'list_ecritures',
+      'sortir_du_groupe_ventilation',
       'update_ecriture',
       'ventiler_ecriture',
     ]);
@@ -360,5 +363,32 @@ describe('ecritures tools (Vague 4 — étendus)', () => {
 
   it('ventiler_ecriture documente la refusion en une seule ventilation', () => {
     expect(tools.ventiler_ecriture.description).toMatch(/refusionn|une seule ventilation/i);
+  });
+
+  it("ventiler_ecriture, bloqué par une ligne qui n'est pas un brouillon, indique comment l'en sortir (#192)", async () => {
+    ventilateDraftMock.mockResolvedValue({ ok: false, reason: 'member_not_draft' });
+    const r = await tools.ventiler_ecriture.handler({ id: 'ECR-1', ventilations: [{ montant: '10,00' }] });
+    expect(parseToolResult(r) as string).toContain('sortir_du_groupe_ventilation');
+  });
+
+  // ─── sortir_du_groupe_ventilation (#192) ───────────────────────────────
+
+  it('sortir_du_groupe_ventilation délègue au service et rend le total restant', async () => {
+    sortirMock.mockResolvedValue({
+      ok: true, ventilation_group_id: 'vg_1', restants: ['ECR-1', 'ECR-3'],
+      total_restant_cents: 10000, ligne_bancaire_detachee: 19100001,
+    });
+    const r = await tools.sortir_du_groupe_ventilation.handler({ id: 'ECR-2' });
+    expect(sortirMock).toHaveBeenCalledWith(expect.any(Object), 'ECR-2');
+    expect(parseToolResult(r)).toMatchObject({
+      ok: true, ventilation_group_id: 'vg_1', restants: ['ECR-1', 'ECR-3'],
+      total_restant_cents: 10000, ligne_bancaire_detachee: 19100001,
+    });
+  });
+
+  it('sortir_du_groupe_ventilation traduit un refus en message métier', async () => {
+    sortirMock.mockResolvedValue({ ok: false, reason: 'is_draft' });
+    const r = await tools.sortir_du_groupe_ventilation.handler({ id: 'ECR-2' });
+    expect(parseToolResult(r) as string).toContain('ventiler_ecriture');
   });
 });

@@ -313,11 +313,12 @@ async function loadBalooRows(db: DbWrapper, groupId: string): Promise<BalooRow[]
   return db
     .prepare(
       `SELECT id, status, comptaweb_ecriture_id, amount_cents, type, date_ecriture,
-              cw_signature, activite_id, unite_id, category_id
+              cw_signature, activite_id, unite_id, category_id, ventilation_group_id
        FROM ecritures
        WHERE group_id = ? AND status IN ('mirror','pending_sync','divergent','draft')`,
     )
     .all<{
+      ventilation_group_id: string | null;
       id: string;
       status: string;
       comptaweb_ecriture_id: number | null;
@@ -340,6 +341,7 @@ async function loadBalooRows(db: DbWrapper, groupId: string): Promise<BalooRow[]
         cwSignature: r.cw_signature,
         hasImputation: r.activite_id != null || r.unite_id != null || r.category_id != null,
         horsResultat: r.category_id != null && (CATEGORIES_HORS_RESULTAT as readonly string[]).includes(r.category_id),
+        ventilationGroupId: r.ventilation_group_id,
       })),
     );
 }
@@ -431,6 +433,8 @@ async function loadVentCandidates(
   groupId: string,
   meta: CwEcritureMeta,
   ventAmounts: number[],
+  /** Montant total de l'écriture CW (somme de ses ventilations). */
+  cwTotal: number,
 ): Promise<VentCandidate[]> {
   // Flags d'enrichissement (pour choisir la copie canonique à garder en cas de
   // doublon) : pièce attachée (justif / dépôt justif / dépôt espèces / remb) et
@@ -474,21 +478,40 @@ async function loadVentCandidates(
     // SQLite (cf. `normalizePieceKey`).
     const rows = await db
       .prepare(
-        `SELECT ${SELECT_COLS} FROM ecritures e
+        `SELECT ${SELECT_COLS}, e.status, e.ventilation_group_id AS vg,
+                (SELECT SUM(g.amount_cents) FROM ecritures g
+                  WHERE g.group_id = e.group_id AND g.ventilation_group_id = e.ventilation_group_id) AS vg_total
+         FROM ecritures e
          WHERE e.group_id = ? AND e.comptaweb_ecriture_id IS NULL
            AND e.amount_cents IN (${placeholders})
            AND e.status IN ('draft','pending_sync','mirror','divergent')`,
       )
-      .all<CandRow>(groupId, ...ventAmounts);
+      .all<CandRow & { status: string; vg: string | null; vg_total: number | null }>(groupId, ...ventAmounts);
     // Sécurité anti-collision (cf. AGENTS.md « Matching cascade UPSERT ») :
     // si l'écriture CW a un n° de pièce, on restreint le match aux écritures
     // de MÊME pièce (les adhésions ont des montants qui se télescopent d'une
     // pièce à l'autre). Sinon (pièce vide), on retombe sur date+type.
     const pieceKey = normalizePieceKey(meta.numeroPiece);
-    const unlinked = pieceKey
-      ? rows.filter((r) => normalizePieceKey(r.numero_piece) === pieceKey)
-      : rows.filter((r) => r.date_ecriture === meta.date && r.type === meta.type);
-    for (const u of unlinked) candidates.push(toCandidate(u, false));
+    const sensOppose = meta.type === 'depense' ? 'recette' : 'depense';
+    const unlinked = (
+      pieceKey
+        ? rows.filter((r) => normalizePieceKey(r.numero_piece) === pieceKey)
+        : rows.filter((r) => r.date_ecriture === meta.date && r.type === meta.type)
+    )
+      // Jamais une dépense contre une recette, même à pièce égale (#192).
+      .filter((r) => r.type !== sensOppose)
+      // Une ligne d'un brouillon ventilé n'est absorbée qu'avec TOUT son
+      // groupe, c.-à-d. quand le groupe a le montant de l'écriture CW : sinon
+      // une écriture miroir entre dans le groupe d'un brouillon, et le reste
+      // du groupe peut finir en `agrege_remplace` comme « doublon » (#192).
+      .filter((r) => !(r.status === 'draft' && r.vg !== null && r.vg_total !== cwTotal));
+    // Une écriture CW = UN mouvement bancaire. Si les brouillons candidats en
+    // représentent plusieurs (deux virements de même montant le même jour), on
+    // ne choisit pas : aucun n'est absorbé — sinon l'un devient miroir et
+    // l'autre « doublon » `agrege_remplace`. L'arbitrage reste manuel (#192).
+    const mouvements = new Set(unlinked.filter((r) => r.status === 'draft').map((r) => r.vg ?? r.id));
+    const retenus = mouvements.size > 1 ? unlinked.filter((r) => r.status !== 'draft') : unlinked;
+    for (const u of retenus) candidates.push(toCandidate(u, false));
   }
   return candidates;
 }
@@ -561,7 +584,8 @@ async function processCwEcriture(
   if (ventilations.length === 0) return counts;
 
   const ventAmounts = [...new Set(ventilations.map((v) => v.montantCents))];
-  const candidates = await loadVentCandidates(db, groupId, meta, ventAmounts);
+  const cwTotal = ventilations.reduce((s, v) => s + v.montantCents, 0);
+  const candidates = await loadVentCandidates(db, groupId, meta, ventAmounts, cwTotal);
   const vplan = reconcileVentilations(ventilations, candidates);
   // Garde anti-perte : ne JAMAIS neutraliser un orphelin qui porte une pièce
   // (justif / dépôt / remb). Le réconciliateur garde déjà la copie la plus
@@ -1017,6 +1041,8 @@ async function syncUnExercice(ctx: ContexteExercice): Promise<CompteursExercice>
       dateEcriture: c.dateEcriture,
       montantCentimes: c.montantCentimes,
       intitule: c.intitule,
+      // Le sens vient de la colonne type de CW, pas du signe du montant (#192).
+      type: c.type,
     }));
   if (transfers.length > 0) {
     const transferRes = await importHorsResultatTransfers(db, { groupId }, transfers);

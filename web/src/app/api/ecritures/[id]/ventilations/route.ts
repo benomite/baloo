@@ -16,6 +16,7 @@ const bodySchema = z.object({ ventilations: z.array(ventilationSchema).min(1) })
 
 const STATUS: Record<VentilateReason, number> = {
   not_found: 404, not_draft: 409, in_cw: 409, sum_mismatch: 409, incomplete: 400, child_has_attachments: 409,
+  member_not_draft: 409,
 };
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {

@@ -8,6 +8,7 @@
 //   - promotions : drafts locaux reliés à une ligne CW par match contenu
 //                  CONFIANT (montant+type+date±tol, unique des deux côtés),
 //                  borné à l'exercice du snapshot — comme les deletions.
+//                  Jamais une ligne d'un brouillon ventilé (#192).
 //   - deletions  : écritures reliées, dans la plage couverte (ids ET exercice
 //                  du snapshot), absentes du snapshot → supprimee_cw.
 //   - imports    : lignes CW jamais matchées → créer en mirror.
@@ -54,6 +55,13 @@ export interface BalooRow {
    * Exclue de la détection supprimee_cw.
    */
   horsResultat?: boolean;
+  /**
+   * Groupe de ventilation d'un brouillon éclaté. Une LIGNE de ce groupe n'est
+   * pas un mouvement bancaire : elle n'est jamais promue seule par match
+   * contenu, sinon une écriture miroir entre dans le groupe d'un brouillon et
+   * `ventiler_ecriture` ne peut plus le refaire (#192).
+   */
+  ventilationGroupId?: string | null;
 }
 
 export interface ReconcilePlan {
@@ -340,7 +348,9 @@ export function reconcile(
   // 2. Match contenu des drafts (sans clé stable) contre les lignes CW
   //    encore libres. Garde-fou unicité : on ne promeut que si exactement
   //    une paire (1 draft ↔ 1 cw) correspond au critère.
-  const drafts = baloo.filter((r) => r.status === 'draft' && r.comptawebEcritureId == null);
+  const drafts = baloo.filter(
+    (r) => r.status === 'draft' && r.comptawebEcritureId == null && !r.ventilationGroupId,
+  );
   const freeCw = snapshot.filter((c) => !consumedCwIds.has(c.cwId));
 
   // Le match de contenu ne franchit PAS la frontière d'exercice. La tolérance
