@@ -96,6 +96,50 @@ describe('#185 — accueil et redirections', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("#201 — suit l'aiguillage Default.aspx vers une page admise et reporte ses cookies", async () => {
+    const cible = ALLOWED_PAGES.journalStructure;
+    const aiguillage = new Response(null, {
+      status: 302,
+      headers: { location: `/Specialisation/Sgdf/Default.aspx?redirect=${encodeURIComponent(cible)}&delegation=1&saison=2027&individu=9` },
+    });
+    aiguillage.headers.append('set-cookie', 'ctx=abc; path=/; HttpOnly');
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(aiguillage)
+      .mockResolvedValueOnce(redirection(cible))
+      .mockResolvedValueOnce(new Response('<html>journal</html>'));
+    vi.stubGlobal('fetch', fetchSpy);
+    const page = await new IntranetClient('c=1').getPage(cible);
+    expect(page.page).toBe('journalStructure');
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(url(fetchSpy.mock.calls[1])).toBe('/Specialisation/Sgdf/Default.aspx');
+    expect((fetchSpy.mock.calls[1][1] as RequestInit).method).toBe('GET');
+    expect(((fetchSpy.mock.calls[2][1] as RequestInit).headers as Record<string, string>).Cookie).toBe('c=1; ctx=abc');
+  });
+
+  it("#201 — refuse l'aiguillage sans redirect, vers une page hors liste blanche ou un autre hôte, et après un POST", async () => {
+    const d = '/Specialisation/Sgdf/Default.aspx';
+    for (const loc of [
+      d,
+      `${d}?redirect=${encodeURIComponent('/Adhesion/SupprimerAdherent.aspx')}`,
+      `${d}?redirect=${encodeURIComponent(`https://ailleurs.exemple.fr${ALLOWED_PAGES.accueil}`)}`,
+      `https://ailleurs.exemple.fr${d}?redirect=${encodeURIComponent(ALLOWED_PAGES.accueil)}`,
+    ]) {
+      const fetchSpy = vi.fn().mockResolvedValueOnce(redirection(loc));
+      vi.stubGlobal('fetch', fetchSpy);
+      await expect(new IntranetClient('c=1').getPage(ALLOWED_PAGES.accueil)).rejects.toThrow(/Redirection inattendue/);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    }
+    const html = readFileSync(join(__dirname, 'fixtures', 'reglement-famille.html'), 'utf8');
+    const fetchSpy = vi.fn().mockResolvedValueOnce(redirection(`${d}?redirect=${encodeURIComponent(ALLOWED_PAGES.reglementFamille)}`));
+    vi.stubGlobal('fetch', fetchSpy);
+    const page = { page: 'reglementFamille' as const, html, form: parseAspNetForm(html) };
+    await expect(
+      new IntranetClient('c=1').submitWrite(page, { values: {}, button: { name: 'ctl00$btnEnregistrerReglement', value: 'OK' } }, true),
+    ).rejects.toThrow(/Redirection inattendue/);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('arrête une boucle de redirections', async () => {
     const fetchSpy = vi.fn(async () => redirection(ALLOWED_PAGES.accueil));
     vi.stubGlobal('fetch', fetchSpy);

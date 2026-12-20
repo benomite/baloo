@@ -110,6 +110,41 @@ export class IntranetPageIntrouvableError extends Error {
 
 const PAGE_ERREUR = /\/erreurs?\/erreur\.aspx$/i;
 const MAX_REDIRECTIONS = 3;
+const PAGE_AIGUILLAGE = /^\/Specialisation\/Sgdf\/Default\.aspx$/i;
+
+/**
+ * #201 — `Default.aspx?redirect=…` est la page d'aiguillage qui pose le contexte
+ * (délégation, saison, individu) d'une session neuve. On la suit si `redirect`
+ * vise une page de la liste blanche du même hôte ; sinon, refus.
+ */
+function aiguillageAdmis(suivante: URL, base: URL): boolean {
+  if (!PAGE_AIGUILLAGE.test(suivante.pathname)) return false;
+  const cible = suivante.searchParams.get('redirect');
+  if (!cible) return false;
+  try {
+    const u = new URL(cible, base);
+    return u.host === base.host && pageDeLaListeBlanche(u.pathname) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Reporte les `Set-Cookie` d'une réponse dans l'en-tête Cookie (nom=valeur, le dernier gagne). */
+function fusionnerCookies(cookie: string, res: Response): string {
+  const poses = res.headers.getSetCookie?.() ?? [];
+  if (!poses.length) return cookie;
+  const jar = new Map<string, string>();
+  for (const part of cookie.split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) jar.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
+  }
+  for (const sc of poses) {
+    const [nv] = sc.split(';');
+    const i = nv.indexOf('=');
+    if (i > 0) jar.set(nv.slice(0, i).trim(), nv.slice(i + 1).trim());
+  }
+  return [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+}
 
 function pageDeLaListeBlanche(path: string): IntranetPageKey | null {
   try {
@@ -125,13 +160,15 @@ function pageDeLaListeBlanche(path: string): IntranetPageKey | null {
  * page de la liste blanche sur le même hôte (ex. `/Accueil.aspx` →
  * `/Specialisation/Sgdf/Accueil.aspx`) ;
  * toute autre redirection reste une erreur (et jamais suivie après un POST).
+ * #201 — Elle suit aussi l'aiguillage `Default.aspx?redirect=<page admise>` ; les
+ * `Set-Cookie` des sauts sont reportés dans le Cookie des requêtes suivantes.
  */
 async function rawRequest(
   cookie: string,
   method: 'GET' | 'POST',
   path: string,
   body?: URLSearchParams,
-): Promise<{ res: Response; path: string }> {
+): Promise<{ res: Response; path: string; cookie: string }> {
   const base = new URL(intranetBaseUrl());
   let url = new URL(path, base);
   for (let sauts = 0; ; sauts++) {
@@ -144,8 +181,9 @@ async function rawRequest(
     const res = await fetch(url, { method, redirect: 'manual', headers, body: body?.toString() });
     if (res.status < 300 || res.status >= 400) {
       if (!res.ok) throw new Error(`${method} ${url.pathname} a échoué : HTTP ${res.status}`);
-      return { res, path: url.pathname };
+      return { res, path: url.pathname, cookie };
     }
+    cookie = fusionnerCookies(cookie, res);
     const loc = res.headers.get('location');
     if (isAuthRedirect(loc) || /login|signin/i.test(loc ?? '')) throw new IntranetSessionExpiredError();
     let suivante: URL | null = null;
@@ -160,7 +198,7 @@ async function rawRequest(
       suivante !== null &&
       suivante.host === base.host &&
       sauts < MAX_REDIRECTIONS &&
-      pageDeLaListeBlanche(suivante.pathname) !== null;
+      (pageDeLaListeBlanche(suivante.pathname) !== null || aiguillageAdmis(suivante, base));
     if (!admise || !suivante) throw new Error(`Redirection inattendue ${res.status} vers ${loc}`);
     url = suivante;
   }
@@ -184,13 +222,14 @@ export class IntranetClient {
 
   async getPage(path: string): Promise<IntranetPage> {
     const page = assertRequestAllowed('GET', path); // avant tout appel réseau
-    let lu: { res: Response; path: string };
+    let lu: { res: Response; path: string; cookie: string };
     try {
       lu = await rawRequest(this.cookie, 'GET', ALLOWED_PAGES[page]);
     } catch (err) {
       if (!(err instanceof IntranetPageIntrouvableError) || page === 'accueil') throw err;
       throw new IntranetPageIntrouvableError(err.chemin, await this.cheminsDuMenu(page), page);
     }
+    this.cookie = lu.cookie; // cookies posés par l'aiguillage, gardés pour les requêtes suivantes
     const html = await lu.res.text();
     // Redirection suivie : la page servie est celle de la liste blanche où l'on a abouti.
     return { page: assertPageAllowed(lu.path), html, form: safeForm(html) };
