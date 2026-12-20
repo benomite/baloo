@@ -96,7 +96,10 @@ async function echec(p: Promise<unknown>): Promise<IntranetLoginError> {
   return err as IntranetLoginError;
 }
 
-beforeEach(() => state.store.clear());
+beforeEach(() => {
+  state.store.clear();
+  delete process.env.CREDENTIALS_KEY; // sans clé : repli sur le fichier (mocké ici)
+});
 afterEach(() => vi.unstubAllGlobals());
 
 describe('connexion Intranet (#181)', () => {
