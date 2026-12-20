@@ -16,8 +16,8 @@ const SETUP_SQL = `
     due_date TEXT, created_at TEXT DEFAULT '2026-01-01');
   CREATE TABLE ecritures (id TEXT PRIMARY KEY, group_id TEXT, description TEXT,
     libelle_origine TEXT, date_ecriture TEXT, amount_cents INTEGER, type TEXT,
-    status TEXT, category_id TEXT, unite_id TEXT, mode_transfert TEXT,
-    justif_attendu INTEGER DEFAULT 1);
+    status TEXT, category_id TEXT, unite_id TEXT, activite_id TEXT, mode_transfert TEXT,
+    justif_attendu INTEGER DEFAULT 1, comptaweb_ecriture_id INTEGER);
   CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT);
   CREATE TABLE justificatifs (id TEXT PRIMARY KEY, entity_type TEXT, entity_id TEXT,
     obsolete_at TEXT);
@@ -42,13 +42,15 @@ async function ecr(
     description: string; libelle_origine: string | null; date: string; type: string;
     status: string; category_id: string | null; unite_id: string | null;
     mode_transfert: string | null; justif_attendu: number;
+    activite_id: string | null; comptaweb_ecriture_id: number | null;
   }> = {},
 ) {
   await db
     .prepare(
       `INSERT INTO ecritures (id, group_id, description, libelle_origine, date_ecriture, amount_cents,
-         type, status, category_id, unite_id, mode_transfert, justif_attendu)
-       VALUES (?, ?, ?, ?, ?, 1000, ?, ?, ?, ?, ?, ?)`,
+         type, status, category_id, unite_id, mode_transfert, justif_attendu, activite_id,
+         comptaweb_ecriture_id)
+       VALUES (?, ?, ?, ?, ?, 1000, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id, G, over.description ?? 'Courses', over.libelle_origine ?? null, over.date ?? '2026-11-01',
@@ -56,6 +58,8 @@ async function ecr(
       over.category_id === undefined ? 'cat' : over.category_id,
       over.unite_id === undefined ? 'u' : over.unite_id,
       over.mode_transfert ?? null, over.justif_attendu ?? 1,
+      over.activite_id === undefined ? 'act' : over.activite_id,
+      over.comptaweb_ecriture_id ?? null,
     );
 }
 
@@ -254,10 +258,49 @@ describe('getQueFaire', () => {
     expect(p2.compteurs).toHaveLength(2);
   });
 
+  it('#190 ventilation incomplète : miroir sans activité / sans unité / sans nature listé avec le lien Comptaweb ; complet non listé', async () => {
+    await syncOk();
+    const piece = { justif_attendu: 0 };
+    await ecr('m-act', { ...piece, activite_id: null, comptaweb_ecriture_id: 501 });
+    await ecr('m-uni', { ...piece, unite_id: null, comptaweb_ecriture_id: 502 });
+    await ecr('m-nat', { ...piece, category_id: null, comptaweb_ecriture_id: 503 });
+    await ecr('m-ok', { ...piece, comptaweb_ecriture_id: 504 });
+    // Hors miroir : un brouillon incomplet relève de brouillon_incomplet, pas d'ici.
+    await ecr('d-act', { ...piece, status: 'draft', activite_id: null });
+    await ecr('s-act', { ...piece, status: 'supprimee_cw', activite_id: null });
+
+    const r = await getQueFaire(db, G, { today: TODAY, now: NOW, categorie: 'ventilation_incomplete' });
+    expect(r.items.map((i) => i.ref)).toEqual(['m-act', 'm-nat', 'm-uni']);
+    const byRef = Object.fromEntries(r.items.map((i) => [i.ref, i]));
+    expect(byRef['m-act'].attendu).toContain('activité');
+    expect(byRef['m-act'].attendu).not.toContain('nature,');
+    expect(byRef['m-uni'].attendu).toContain('unité');
+    expect(byRef['m-nat'].attendu).toContain(': nature manquante');
+    expect(byRef['m-act'].attendu).toContain('bloquante pour la clôture');
+    expect(byRef['m-act'].lien).toBe('https://comptaweb.sgdf.fr/recettedepense/501/afficher');
+    expect(byRef['m-act'].tool).toContain("resync_ecriture(ecriture_id='m-act')");
+    expect(byRef['m-act'].urgence).toBe('moyenne');
+    expect(r.compteurs.find((c) => c.categorie === 'ventilation_incomplete')?.count).toBe(3);
+  });
+
+  it('#190 prélèvement du national (Cotisations SGDF) sans activité ni branche : propose Cotisations SGDF / Fonctionnement / Groupe', async () => {
+    await syncOk();
+    await db.prepare("INSERT INTO categories (id, name) VALUES ('cat-cotis', 'Cotisations SGDF'), ('cat-camp', 'Alimentation')").run();
+    await ecr('prel', { justif_attendu: 0, category_id: 'cat-cotis', activite_id: null, unite_id: null, comptaweb_ecriture_id: 900 });
+    await ecr('autre', { justif_attendu: 0, category_id: 'cat-camp', activite_id: null, comptaweb_ecriture_id: 901 });
+
+    const r = await getQueFaire(db, G, { today: TODAY, now: NOW, categorie: 'ventilation_incomplete' });
+    const byRef = Object.fromEntries(r.items.map((i) => [i.ref, i]));
+    expect(byRef.prel.attendu).toContain('activité, unité (branche) manquante(s)');
+    expect(byRef.prel.attendu).toContain('Cotisations SGDF / Fonctionnement / Groupe');
+    expect(byRef.autre.attendu).not.toContain('Fonctionnement');
+  });
+
   it("n'expose rien d'un autre groupe", async () => {
     await syncOk();
     await db.prepare("INSERT INTO remboursements (id, group_id, demandeur, status, created_at) VALUES ('R', 'autre', 'd', 'a_traiter', '2026-01-01')").run();
     await db.prepare("INSERT INTO todos (id, group_id, title, status, due_date) VALUES ('T', 'autre', 'x', 'en_cours', '2026-12-01')").run();
+    await db.prepare("INSERT INTO ecritures (id, group_id, description, date_ecriture, amount_cents, type, status, justif_attendu) VALUES ('M', 'autre', 'x', '2026-01-01', 1, 'recette', 'mirror', 0)").run();
     const r = await getQueFaire(db, G, { today: TODAY, now: NOW });
     expect(r.total).toBe(0);
   });

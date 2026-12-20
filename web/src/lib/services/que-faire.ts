@@ -6,6 +6,7 @@
 // `depots_justificatifs` doit exister : l'appelant fait `ensureDepotsSchema()`.
 import type { DbWrapper } from '../db';
 import { formatAmount } from '../format';
+import { comptawebEcritureUrl } from '../comptaweb-url';
 import { getSyncStatus } from './sync-cycle';
 import { getCotisationsSaison } from './cotisations-ecart';
 import { currentExercice } from './overview';
@@ -17,6 +18,7 @@ export const QUE_FAIRE_CATEGORIES = [
   'remboursement_a_payer',
   'sync_a_relancer',
   'cotisations_ecart',
+  'ventilation_incomplete',
   'abandon_a_traiter',
   'depot_a_rattacher',
   'todo_echeance_proche',
@@ -63,6 +65,11 @@ const CATEGORIES: Record<
     libelle: 'écart cotisations encaissées / prélevées',
     voirPlus: 'vue_ensemble (bloc cotisations)',
   },
+  ventilation_incomplete: {
+    urgence: 'moyenne',
+    libelle: 'écritures Comptaweb à la ventilation incomplète (bloquant pour la clôture)',
+    voirPlus: "que_faire(categorie='ventilation_incomplete')",
+  },
   abandon_a_traiter: {
     urgence: 'moyenne',
     libelle: 'abandons de frais en attente',
@@ -99,6 +106,8 @@ export interface QueFaireItem {
   montant: string | null;
   attendu: string;
   tool: string;
+  /** Page de l'écriture dans Comptaweb, quand l'item se corrige là-bas. */
+  lien?: string | null;
 }
 
 export interface QueFaireCompteur {
@@ -434,6 +443,75 @@ async function collectEcritures(db: DbWrapper, groupId: string): Promise<QueFair
   return items;
 }
 
+// Imputation des cotisations encaissées (#190) : proposée pour les
+// prélèvements de l'échelon national, qui arrivent dans Comptaweb sans
+// activité ni branche, pour que prélevé et encaissé se comparent.
+export const IMPUTATION_COTISATIONS = {
+  nature: 'Cotisations SGDF',
+  activite: 'Fonctionnement',
+  unite: 'Groupe',
+} as const;
+
+function estCotisationsSgdf(nom: string | null): boolean {
+  if (!nom) return false;
+  const n = nom.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return n.includes('cotisation') && n.includes('sgdf');
+}
+
+// Écritures miroir (copie Comptaweb) dont une ventilation n'a pas de nature,
+// d'activité ou d'unité : Comptaweb lève sur elles une alerte bloquante pour
+// la clôture. Chaque ligne miroir est une ventilation (grain de la sync).
+async function collectVentilationsIncompletes(
+  db: DbWrapper,
+  groupId: string,
+): Promise<QueFaireItem[]> {
+  const rows = await db
+    .prepare(
+      `SELECT e.id, e.description, e.date_ecriture, e.amount_cents, e.comptaweb_ecriture_id,
+              e.category_id, e.activite_id, e.unite_id, c.name as category_name
+       FROM ecritures e
+       LEFT JOIN categories c ON c.id = e.category_id
+       WHERE e.group_id = ? AND e.status = 'mirror'
+         AND (e.category_id IS NULL OR e.activite_id IS NULL OR e.unite_id IS NULL)
+       ORDER BY e.date_ecriture, e.id`,
+    )
+    .all<{
+      id: string;
+      description: string;
+      date_ecriture: string;
+      amount_cents: number;
+      comptaweb_ecriture_id: number | null;
+      category_id: string | null;
+      activite_id: string | null;
+      unite_id: string | null;
+      category_name: string | null;
+    }>(groupId);
+  return rows.map((e) => {
+    const manque: string[] = [];
+    if (!e.category_id) manque.push('nature');
+    if (!e.activite_id) manque.push('activité');
+    if (!e.unite_id) manque.push('unité (branche)');
+    const lien = e.comptaweb_ecriture_id != null ? comptawebEcritureUrl(e.comptaweb_ecriture_id) : null;
+    const { nature, activite, unite } = IMPUTATION_COTISATIONS;
+    const proposition = estCotisationsSgdf(e.category_name)
+      ? ` Prélèvement de cotisations du national : imputer comme les cotisations encaissées, ${nature} / ${activite} / ${unite}.`
+      : '';
+    const ou = lien ? `dans Comptaweb (${lien})` : 'dans Comptaweb';
+    return item('ventilation_incomplete', {
+      ref: e.id,
+      titre: e.description,
+      date: e.date_ecriture,
+      montant: formatAmount(e.amount_cents),
+      attendu: `Ventilation incomplète, alerte bloquante pour la clôture : ${manque.join(', ')} manquante(s). La compléter ${ou}.${proposition}`,
+      tool:
+        e.comptaweb_ecriture_id != null
+          ? `corriger dans Comptaweb, puis resync_ecriture(ecriture_id='${e.id}')`
+          : `corriger dans Comptaweb, puis sync_run(force=true)`,
+      lien,
+    });
+  });
+}
+
 export async function getQueFaire(
   db: DbWrapper,
   groupId: string,
@@ -447,6 +525,7 @@ export async function getQueFaire(
     collectAbandons(db, groupId),
     collectDepots(db, groupId),
     collectEcritures(db, groupId),
+    collectVentilationsIncompletes(db, groupId),
   ]);
 
   const rank = (c: QueFaireCategorie) => QUE_FAIRE_CATEGORIES.indexOf(c);
