@@ -18,7 +18,7 @@ const SETUP_SQL = `
   CREATE TABLE ecritures (id TEXT PRIMARY KEY, group_id TEXT, description TEXT,
     libelle_origine TEXT, date_ecriture TEXT, amount_cents INTEGER, type TEXT,
     status TEXT, category_id TEXT, unite_id TEXT, mode_transfert TEXT,
-    justif_attendu INTEGER DEFAULT 0);
+    justif_attendu INTEGER DEFAULT 0, activite_id TEXT, comptaweb_ecriture_id INTEGER);
   CREATE TABLE todos (id TEXT PRIMARY KEY, group_id TEXT, title TEXT, status TEXT,
     due_date TEXT, created_at TEXT);
   CREATE TABLE justificatifs (id TEXT PRIMARY KEY, entity_type TEXT, entity_id TEXT, obsolete_at TEXT);
