@@ -5,17 +5,14 @@ const login = vi.hoisted(() => vi.fn());
 const resume = vi.hoisted(() => vi.fn());
 const creds = vi.hoisted(() => vi.fn());
 
-vi.mock('../../comptaweb/session-store', () => ({
-  readStoredSession: () => store.session,
-  writeStoredSession: (_k: string, s: { cookieHeader: string; capturedAt: string }) => {
+vi.mock('../etat-connexion', () => ({
+  lireEtat: async () => store.session,
+  ecrireEtat: async (_k: string, s: { cookieHeader: string; capturedAt: string }) => {
     store.session = s;
   },
-  clearStoredSession: () => {
+  effacerEtat: async () => {
     store.session = null;
   },
-  readStoredState: () => null,
-  writeStoredState: () => {},
-  clearStoredState: () => {},
 }));
 vi.mock('../../services/comptaweb-credentials', () => ({ resolveComptawebCredentials: creds }));
 vi.mock('../auth', async (orig) => ({

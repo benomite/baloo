@@ -2,7 +2,7 @@
 // persistée : seul le cookie de session est mis en cache (comme Comptaweb).
 
 import * as cheerio from 'cheerio';
-import { clearStoredSession, readStoredSession, writeStoredSession } from '../comptaweb/session-store';
+import { ecrireEtat, effacerEtat, lireEtat } from './etat-connexion';
 import { resolveComptawebCredentials } from '../services/comptaweb-credentials';
 import {
   IntranetLoginError,
@@ -15,7 +15,19 @@ import {
 import { buildPostbackBody, parseAspNetForm, postbackControls, type AspNetForm } from './aspnet-form';
 import { ALLOWED_PAGES, IntranetForbiddenError, assertRequestAllowed, type IntranetPageKey, type PostbackKind } from './guard';
 
-const SESSION_KEY = 'intranet';
+// #181 : en base (chiffrée), pour survivre aux démarrages à froid : avec la
+// double authentification, une session perdue coûte un code à l'utilisateur.
+const SESSION_KEY = 'intranet-session';
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+
+interface StoredSession {
+  cookieHeader: string;
+  capturedAt: string;
+  username?: string;
+}
+const readStoredSession = () => lireEtat<StoredSession>(SESSION_KEY, SESSION_TTL_MS);
+const writeStoredSession = (s: StoredSession) => ecrireEtat(SESSION_KEY, s);
+const clearStoredSession = () => effacerEtat(SESSION_KEY);
 const USER_AGENT = 'baloo-compta/0.1 (+https://github.com/benomite/baloo)';
 
 export class IntranetCredentialsError extends Error {
@@ -47,12 +59,12 @@ export interface PostbackInput {
 }
 
 async function openCookie(): Promise<string> {
-  const stored = readStoredSession(SESSION_KEY);
-  if (stored) return stored.cookieHeader;
+  const stored = await readStoredSession();
+  if (stored?.cookieHeader) return stored.cookieHeader;
   const creds = await resolveComptawebCredentials();
   if (!creds) throw new IntranetCredentialsError();
   const result = await performIntranetLogin(creds.username, creds.password);
-  writeStoredSession(SESSION_KEY, {
+  await writeStoredSession({
     cookieHeader: result.cookieHeader,
     capturedAt: result.capturedAt,
     username: creds.username,
@@ -168,12 +180,12 @@ export async function withIntranet<T>(fn: (client: IntranetClient) => Promise<T>
     return await fn(client);
   } catch (err) {
     if (!(err instanceof IntranetSessionExpiredError)) throw err;
-    clearStoredSession(SESSION_KEY);
+    await clearStoredSession();
     try {
       return await fn(new IntranetClient(await openCookie()));
     } catch (again) {
       if (!(again instanceof IntranetSessionExpiredError)) throw again;
-      clearStoredSession(SESSION_KEY);
+      await clearStoredSession();
       throw new IntranetLoginError(
         'page_changee',
         "La connexion à auth.sgdf.fr a abouti mais l'Intranet renvoie encore vers la page de connexion : le retour de connexion a peut-être changé. En attendant, donne une session ouverte à `intranet_connexion` avec `cookie`.",
@@ -217,12 +229,12 @@ export async function connecterIntranet(
         "Le cookie donné n'ouvre pas l'Intranet (session fermée ou expirée) : recopie l'en-tête Cookie d'une page intranet.sgdf.fr ouverte dans ton navigateur.",
       );
     }
-    writeStoredSession(SESSION_KEY, { cookieHeader: cookie, capturedAt: new Date().toISOString() });
+    await writeStoredSession({ cookieHeader: cookie, capturedAt: new Date().toISOString() });
     return id;
   }
   if (opts.code) {
     const result = await resumeIntranetLogin(opts.code);
-    writeStoredSession(SESSION_KEY, { cookieHeader: result.cookieHeader, capturedAt: result.capturedAt });
+    await writeStoredSession({ cookieHeader: result.cookieHeader, capturedAt: result.capturedAt });
   }
   return checkIntranetSession();
 }

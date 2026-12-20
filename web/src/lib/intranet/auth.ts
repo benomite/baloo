@@ -9,7 +9,7 @@
 
 import * as cheerio from 'cheerio';
 import { CookieJar } from '../comptaweb/cookie-jar';
-import { clearStoredState, readStoredState, writeStoredState } from '../comptaweb/session-store';
+import { ecrireEtat, effacerEtat, lireEtat } from './etat-connexion';
 
 const USER_AGENT = 'baloo-compta/0.1 (+https://github.com/benomite/baloo)';
 export const DEFAULT_INTRANET_BASE_URL = 'https://intranet.sgdf.fr';
@@ -265,7 +265,7 @@ async function runFlow(s: FlowState): Promise<IntranetLoginResult> {
         s.codeSent = true;
         continue;
       }
-      writeStoredState(PENDING_KEY, {
+      await ecrireEtat(PENDING_KEY, {
         base: s.base.href,
         action: new URL(page.action, current).href,
         fields: page.fields,
@@ -332,7 +332,7 @@ async function runFlow(s: FlowState): Promise<IntranetLoginResult> {
         etape,
       );
     }
-    clearStoredState(PENDING_KEY);
+    await effacerEtat(PENDING_KEY);
     return { cookieHeader, capturedAt: new Date().toISOString() };
   }
   throw new IntranetLoginError('page_changee', 'Connexion Intranet : trop de redirections (boucle de connexion).', etapeDe(current));
@@ -352,7 +352,7 @@ export async function performIntranetLogin(
 
 /** Reprend la connexion arrêtée sur la demande de code (#181). */
 export async function resumeIntranetLogin(code: string): Promise<IntranetLoginResult> {
-  const pending = readStoredState<PendingLogin>(PENDING_KEY, PENDING_TTL_MS);
+  const pending = await lireEtat<PendingLogin>(PENDING_KEY, PENDING_TTL_MS);
   if (!pending) {
     throw new IntranetLoginError(
       'code_demande',
