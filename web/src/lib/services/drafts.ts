@@ -22,6 +22,7 @@ import type { ComptawebConfig } from '../comptaweb/types';
 import { planLineHeal, type ExistingLineDraft } from './drafts-line-reconcile';
 import { purgeRejetsPourEcriture } from './inbox-rejets';
 import { buildCwInputFromPayload } from './ecritures-create-cw-adapter';
+import { tiersAEnvoyer, tiersPourInput } from './tiers-comptaweb';
 import type { ModeTransfert } from '../types';
 
 ensureComptawebEnv();
@@ -613,12 +614,8 @@ export async function scanDraftsFromComptaweb(
   }
 }
 
-// tierscateg=10 = 'Autre : pas structure SGDF' : cas nominal pour toute
-// écriture Baloo (dépense chez un fournisseur, recette d'une famille, frais
-// bancaires...). 'Mon groupe' (4) est réservé aux mouvements internes purs —
-// à gérer explicitement quand on en aura besoin.
-const DEFAULT_TIERS_CATEG_ID = '10';
-const DEFAULT_TIERS_STRUCTURE_ID = ''; // vide quand catég = 'Autre'
+// Catégorie tiers : cf. `tiersAEnvoyer` (#189) — choix du brouillon, sinon
+// proposition d'après le libellé bancaire, sinon 'Autre : pas structure SGDF'.
 const DEFAULT_COMPTE_BANCAIRE_ID = '791';
 
 interface DraftRow {
@@ -639,6 +636,10 @@ interface DraftRow {
   carte_id: string | null;
   comptaweb_ecriture_id: number | null;
   ventilation_group_id: string | null;
+  // Absentes d'une table non migrée (lues `undefined`) : traitées comme null.
+  libelle_origine?: string | null;
+  tiers_categ?: string | null;
+  tiers_structure?: string | null;
 }
 
 interface CarteRow {
@@ -838,8 +839,7 @@ export async function syncDraftToComptaweb(
       comptebancaireId: DEFAULT_COMPTE_BANCAIRE_ID,
       cartebancaireId,
       carteprocurementId,
-      tiersCategId: DEFAULT_TIERS_CATEG_ID,
-      tiersStructureId: DEFAULT_TIERS_STRUCTURE_ID,
+      ...tiersPourInput(tiersAEnvoyer(ecr)),
       ventilations,
     };
 

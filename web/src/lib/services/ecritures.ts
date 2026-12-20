@@ -284,6 +284,10 @@ export interface UpdateEcritureInput {
   activite_id?: string | null;
   numero_piece?: string | null;
   carte_id?: string | null;
+  // Catégorie / structure tiers Comptaweb (#189), libellé d'option ; '' ou
+  // null = retour au tiers proposé / par défaut.
+  tiers_categ?: string | null;
+  tiers_structure?: string | null;
   justif_attendu?: 0 | 1 | boolean;
   status?: EcritureStatus;
   comptaweb_synced?: boolean;
@@ -302,6 +306,7 @@ export interface UpdateEcritureInput {
 // ligne), ainsi que `notes` (contenu saisi, jamais écrasé ailleurs).
 const PIECE_FIELDS: readonly string[] = [
   'date_ecriture', 'description', 'type', 'mode_transfert', 'mode_paiement_id', 'carte_id', 'numero_piece', 'justif_attendu',
+  'tiers_categ', 'tiers_structure',
 ];
 
 const INLINE_FIELDS_SYNC = ['unite_id', 'category_id', 'activite_id', 'mode_paiement_id', 'carte_id', 'description'] as const;
@@ -356,6 +361,8 @@ export async function updateEcriture(
   if (!lockSync && patch.activite_id !== undefined) { sets.push('activite_id = ?'); values.push(nullIfEmpty(patch.activite_id)); }
   if (!lockSync && patch.numero_piece !== undefined) { sets.push('numero_piece = ?'); values.push(nullIfEmpty(patch.numero_piece)); }
   if (!lockSync && patch.carte_id !== undefined) { sets.push('carte_id = ?'); values.push(nullIfEmpty(patch.carte_id)); }
+  if (!lockSync && patch.tiers_categ !== undefined) { sets.push('tiers_categ = ?'); values.push(nullIfEmpty(patch.tiers_categ?.trim())); }
+  if (!lockSync && patch.tiers_structure !== undefined) { sets.push('tiers_structure = ?'); values.push(nullIfEmpty(patch.tiers_structure?.trim())); }
   if (patch.justif_attendu !== undefined) { sets.push('justif_attendu = ?'); values.push(patch.justif_attendu ? 1 : 0); }
   if (patch.status !== undefined) { sets.push('status = ?'); values.push(patch.status); }
   if (patch.comptaweb_synced !== undefined) { sets.push('comptaweb_synced = ?'); values.push(patch.comptaweb_synced ? 1 : 0); }

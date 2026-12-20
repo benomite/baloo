@@ -126,6 +126,12 @@ export interface CreateEcritureInput {
   caisseId?: string;
   tiersCategId: string;
   tiersStructureId: string;
+  // #189 — Catégorie / structure tiers choisies par LIBELLÉ (« Boutique
+  // (scoutik) », « Echelon National »…) : résolues au POST dans les options
+  // du formulaire du jour (`resolveTiers`), et remplacent alors les ids
+  // ci-dessus. Un libellé introuvable lève une erreur, jamais un id deviné.
+  tiersCategLabel?: string;
+  tiersStructureLabel?: string;
   ventilations: VentilationInput[];
 }
 

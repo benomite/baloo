@@ -18,6 +18,8 @@ export const LOCKED_FIELDS = [
   'activite_id',
   'numero_piece',
   'carte_id',
+  'tiers_categ',
+  'tiers_structure',
 ] as const;
 
 export interface FieldNotApplied {

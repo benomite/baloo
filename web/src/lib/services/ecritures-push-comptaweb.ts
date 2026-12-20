@@ -31,6 +31,19 @@ import {
   type SyncDraftOptions,
   type SyncDraftResult,
 } from './drafts';
+import { TIERS_CATEG_DEFAUT_LABEL, tiersAEnvoyer, type SourceTiers } from './tiers-comptaweb';
+
+function apercuTiers(e: Ecriture): ApercuTiers {
+  // Transfert interne : tiers fixe « Mon groupe » (cf. buildCwInputFromPayload).
+  if (e.type === 'transfert_interne') return { categorie: 'Mon groupe', structure: null, source: 'defaut' };
+  const t = tiersAEnvoyer(e);
+  return {
+    categorie: t.tiers_categ ?? TIERS_CATEG_DEFAUT_LABEL,
+    structure: t.tiers_structure,
+    source: t.source,
+    ...(t.raison ? { raison: t.raison } : {}),
+  };
+}
 
 export interface PushBrouillonContext {
   groupId: string;
@@ -57,6 +70,16 @@ export interface ApercuEnvoi {
   numero_piece: string | null;
   justificatifs: string[];
   ventilations: ApercuVentilation[];
+  // Catégorie tiers envoyée (#189). `source` : choisi sur le brouillon,
+  // proposé d'après le libellé bancaire (`raison`), ou défaut.
+  tiers: ApercuTiers;
+}
+
+export interface ApercuTiers {
+  categorie: string;
+  structure: string | null;
+  source: SourceTiers;
+  raison?: string;
 }
 
 export interface PushBrouillonResult {
@@ -148,6 +171,7 @@ export async function construireApercu(e: Ecriture): Promise<ApercuEnvoi> {
     numero_piece: piece || null,
     justificatifs: justifs.map((j) => j.original_filename),
     ventilations,
+    tiers: apercuTiers(e),
   };
 }
 
@@ -163,6 +187,9 @@ function quoiFaire(message: string): string {
   }
   if (/exercice/i.test(message)) {
     return "Vérifie que la date de l'écriture tombe dans un exercice ouvert dans Comptaweb (sinon corrige-la avec update_ecriture), puis relance l'aperçu.";
+  }
+  if (/tiers/i.test(message)) {
+    return "Choisis la catégorie tiers (et la structure tiers si elle en demande une) parmi les options citées avec update_ecriture(tiers_categ, tiers_structure), puis relance l'aperçu.";
   }
   if (/mapping/i.test(message)) {
     return "Une nature, unité, activité ou un mode n'a pas d'équivalent Comptaweb pour cet exercice : lance sync_referentiels, ou choisis-en un autre avec update_ecriture, puis relance l'aperçu.";
