@@ -22,6 +22,7 @@ import type { ComptawebConfig } from '../comptaweb/types';
 import { planLineHeal, type ExistingLineDraft } from './drafts-line-reconcile';
 import { purgeRejetsPourEcriture } from './inbox-rejets';
 import { buildCwInputFromPayload } from './ecritures-create-cw-adapter';
+import { imputationTransfert, ACTIVITE_TRANSFERT_DEFAUT } from './transfert-interne-ventilation';
 import type { ModeTransfert } from '../types';
 
 ensureComptawebEnv();
@@ -734,8 +735,8 @@ export async function syncDraftToComptaweb(
     const exerciceCode = exerciceCodeForDate(ecr.date_ecriture);
     const dryRun = opts.dryRun !== false;
 
-    // Transfert interne (#51) : ni nature / activité / unité / mode de
-    // paiement / carte. Même adaptateur que la création directe
+    // Transfert interne (#51) : ni mode de paiement ni carte ; une seule
+    // ventilation (nature / activité / unité), par défaut celle d'un dépôt. Même adaptateur que la création directe
     // (buildCwInputFromPayload) ; le n° de pièce est toujours envoyé (celui du
     // brouillon, sinon son id) : c'est la clé qui relie la ligne caisse de
     // Comptaweb au mouvement de caisse Baloo (cf. caisse-sync).
@@ -746,6 +747,19 @@ export async function syncDraftToComptaweb(
       }
       if (!ecr.mode_transfert) missingTransfert.push('mode de transfert');
       if (groupRows.length > 1) missingTransfert.push('un transfert interne ne se ventile pas');
+      // Comptaweb veut une ventilation complète même pour un transfert :
+      // celle du brouillon, sinon les valeurs par défaut (dépôt / retrait).
+      const imput = await imputationTransfert(db, groupId, {
+        category_id: ecr.category_id,
+        activite_id: ecr.activite_id,
+        unite_id: ecr.unite_id,
+      });
+      if (!imput.category_id) missingTransfert.push('nature');
+      else if ((await lookupComptawebId('categories', imput.category_id, exerciceCode)) === null) missingTransfert.push('mapping nature');
+      if (!imput.activite_id) missingTransfert.push(`activité (« ${ACTIVITE_TRANSFERT_DEFAUT} » introuvable)`);
+      else if ((await lookupComptawebId('activites', imput.activite_id, exerciceCode)) === null) missingTransfert.push(`mapping activité ${exerciceCode}`);
+      if (!imput.unite_id) missingTransfert.push('unité (Groupe introuvable)');
+      else if ((await lookupComptawebId('unites', imput.unite_id, exerciceCode)) === null) missingTransfert.push(`mapping unité ${exerciceCode}`);
       if (missingTransfert.length) {
         return dryRun
           ? { ok: false, message: `Preview : il manque ${missingTransfert.join(', ')}.`, dryRun: true, missingFields: missingTransfert }
@@ -759,7 +773,7 @@ export async function syncDraftToComptaweb(
         type: 'transfert_interne',
         mode_transfert: ecr.mode_transfert,
         numero_piece: numeropieceTransfert,
-        ventilations: [],
+        ventilations: [{ amount_cents: totalCents, ...imput }],
       });
       const exerciceT = await resoudreExercicePourDate(groupId, ecr.date_ecriture);
       const resT = await withComptaweb(exerciceT.cwId, (cfg) => createEcriture(cfg, inputTransfert, { dryRun }));

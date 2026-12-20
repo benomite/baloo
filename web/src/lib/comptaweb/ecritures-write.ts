@@ -178,9 +178,10 @@ function validateInput(input: CreateEcritureInput): string[] {
   if (!/^\d{2}\/\d{2}\/\d{4}$/.test(input.dateecriture)) {
     warnings.push('dateecriture : format attendu DD/MM/YYYY');
   }
-  // Un transfert interne n'a pas de ventilation (ni nature, ni activité, ni
-  // branche) : il ne passe pas par le compte de résultat.
-  if (input.type === 'transfert_interne') return warnings;
+  // Un transfert interne ne passe pas par le compte de résultat, mais
+  // Comptaweb attend quand même sa ventilation (sinon alerte « ventilation
+  // incomplète ») : on la contrôle quand elle est fournie.
+  if (input.type === 'transfert_interne' && !input.ventilations.length) return warnings;
   if (!input.ventilations.length) warnings.push('aucune ventilation — au moins une est obligatoire');
   const totalVent = input.ventilations.reduce((acc, v) => acc + Number(v.montant.replace(',', '.')), 0);
   const total = Number(input.montant.replace(',', '.'));

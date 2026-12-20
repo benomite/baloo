@@ -1,7 +1,8 @@
 // Transfert interne (#51) côté brouillons bancaires :
 //  - la validation (`syncDraftToComptaweb`) envoie à Comptaweb un « Transfert
 //    interne à la structure » (mode, date, montant, titre, n° de pièce) sans
-//    exiger nature / activité / unité / mode de paiement ;
+//    mode de paiement, avec une ventilation : celle du brouillon, sinon
+//    « Dépôts, retrait espèces » / « Activités d'année » / Groupe ;
 //  - le scan des lignes bancaires ne « recale » pas un brouillon qualifié en
 //    transfert interne en recette (son type est une saisie, pas un sens).
 
@@ -52,6 +53,20 @@ const SETUP_SQL = `
   CREATE TABLE remboursements (id TEXT PRIMARY KEY, ecriture_id TEXT, date_paiement TEXT);
   CREATE TABLE modes_paiement (id TEXT PRIMARY KEY, comptaweb_id INTEGER);
   CREATE TABLE cartes (id TEXT PRIMARY KEY, group_id TEXT, code_externe TEXT, statut TEXT, type TEXT, comptaweb_id INTEGER);
+  CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT, comptaweb_id INTEGER);
+  CREATE TABLE activites (id TEXT PRIMARY KEY, group_id TEXT, name TEXT, comptaweb_id INTEGER);
+  CREATE TABLE unites (id TEXT PRIMARY KEY, group_id TEXT, code TEXT, name TEXT, comptaweb_id INTEGER);
+  CREATE TABLE referentiels_cw_exercice (kind TEXT, local_id TEXT, exercice TEXT, group_id TEXT,
+    comptaweb_id INTEGER, updated_at TEXT);
+  INSERT INTO categories VALUES ('cat-depot-especes', 'Dépôts / retraits espèces', 20), ('cat-autre', 'Autre', 99);
+  INSERT INTO activites VALUES ('act-annee', 'g1', 'Activités d’année', NULL), ('act-camp', 'g1', 'Camps', NULL),
+    ('act-autre-groupe', 'g2', 'Activités d''année', NULL);
+  INSERT INTO unites VALUES ('u-gr', 'g1', 'GR', 'Groupe', NULL), ('u-lj', 'g1', 'LJ', 'Louveteaux', NULL);
+  INSERT INTO referentiels_cw_exercice VALUES
+    ('activite', 'act-annee', '2026-2027', 'g1', 1001727, ''),
+    ('activite', 'act-camp', '2026-2027', 'g1', 1001726, ''),
+    ('unite', 'u-gr', '2026-2027', 'g1', 904000, ''),
+    ('unite', 'u-lj', '2026-2027', 'g1', 904001, '');
 `;
 
 async function insert(over: Record<string, unknown>): Promise<void> {
@@ -81,7 +96,7 @@ beforeEach(async () => {
 
 describe('syncDraftToComptaweb — transfert interne', () => {
   it.each(['depot_especes', 'retrait_especes', 'transfert_especes'])(
-    'mode %s : transfert interne sans imputation, puis miroir',
+    'mode %s : transfert interne ventilé par défaut, puis miroir',
     async (mode) => {
       await insert({ mode_transfert: mode });
       const r = await syncDraftToComptaweb({ groupId: 'g1' }, 'E1', { dryRun: false });
@@ -98,7 +113,7 @@ describe('syncDraftToComptaweb — transfert interne', () => {
         montant: '250,50',
         numeropiece: 'E1',
         tiersCategId: '4',
-        ventilations: [],
+        ventilations: [{ montant: '250,50', natureId: '20', activiteId: '1001727', brancheprojetId: '904000' }],
       });
 
       const row = await testDb
@@ -144,6 +159,23 @@ describe('syncDraftToComptaweb — transfert interne', () => {
     const r = await syncDraftToComptaweb({ groupId: 'g1' }, 'E1', { dryRun: false });
     expect(r.ok).toBe(false);
     expect(r.missingFields).toEqual(['déjà créée dans Comptaweb (id 77)']);
+    expect(createEcriture).not.toHaveBeenCalled();
+  });
+
+  it('imputation saisie sur le brouillon : elle gagne sur le défaut, champ par champ', async () => {
+    await insert({ activite_id: 'act-camp', unite_id: 'u-lj' });
+    await syncDraftToComptaweb({ groupId: 'g1' }, 'E1', { dryRun: false });
+    expect(createEcriture.mock.calls[0][1].ventilations).toEqual([
+      { montant: '250,50', natureId: '20', activiteId: '1001726', brancheprojetId: '904001' },
+    ]);
+  });
+
+  it('activité par défaut absente du groupe : signalée, rien n’est envoyé', async () => {
+    await testDb.exec("DELETE FROM activites WHERE id = 'act-annee'");
+    await insert({});
+    const r = await syncDraftToComptaweb({ groupId: 'g1' }, 'E1', { dryRun: false });
+    expect(r.ok).toBe(false);
+    expect(r.missingFields).toEqual(["activité (« Activités d'année » introuvable)"]);
     expect(createEcriture).not.toHaveBeenCalled();
   });
 
