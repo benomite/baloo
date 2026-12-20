@@ -7,6 +7,8 @@
 import type { DbWrapper } from '../db';
 import { formatAmount } from '../format';
 import { getSyncStatus } from './sync-cycle';
+import { getCotisationsSaison } from './cotisations-ecart';
+import { currentExercice } from './overview';
 
 export const QUE_FAIRE_CATEGORIES = [
   'todo_en_retard',
@@ -14,6 +16,7 @@ export const QUE_FAIRE_CATEGORIES = [
   'remboursement_a_valider',
   'remboursement_a_payer',
   'sync_a_relancer',
+  'cotisations_ecart',
   'abandon_a_traiter',
   'depot_a_rattacher',
   'todo_echeance_proche',
@@ -54,6 +57,11 @@ const CATEGORIES: Record<
     urgence: 'moyenne',
     libelle: 'synchronisation Comptaweb à relancer',
     voirPlus: 'sync_status',
+  },
+  cotisations_ecart: {
+    urgence: 'moyenne',
+    libelle: 'écart cotisations encaissées / prélevées',
+    voirPlus: 'vue_ensemble (bloc cotisations)',
   },
   abandon_a_traiter: {
     urgence: 'moyenne',
@@ -231,6 +239,23 @@ async function collectSync(
     );
   }
   return items;
+}
+
+// #191 — écart cotisations encaissées / prélevées au-delà du seuil.
+async function collectCotisations(db: DbWrapper, groupId: string, today: string): Promise<QueFaireItem[]> {
+  const saison = currentExercice(new Date(`${today}T12:00:00`));
+  const c = await getCotisationsSaison(db, groupId, saison);
+  if (!c.alerte) return [];
+  return [
+    item('cotisations_ecart', {
+      ref: saison,
+      titre: `Cotisations ${saison} : encaissé ${c.encaisse}, prélevé ${c.preleve}`,
+      date: null,
+      montant: c.ecart,
+      attendu: `Écart supérieur au seuil (${formatAmount(c.seuil_cents)}) : ${c.pistes.join(' ')}`,
+      tool: 'vue_ensemble ; intranet_proposer_declarations ; rapprocher_prelevements_national',
+    }),
+  ];
 }
 
 async function collectRemboursements(db: DbWrapper, groupId: string): Promise<QueFaireItem[]> {
@@ -417,6 +442,7 @@ export async function getQueFaire(
   const groups = await Promise.all([
     collectTodos(db, groupId, opts.today),
     collectSync(db, groupId, opts.now),
+    collectCotisations(db, groupId, opts.today),
     collectRemboursements(db, groupId),
     collectAbandons(db, groupId),
     collectDepots(db, groupId),

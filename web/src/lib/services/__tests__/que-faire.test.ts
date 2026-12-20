@@ -18,6 +18,7 @@ const SETUP_SQL = `
     libelle_origine TEXT, date_ecriture TEXT, amount_cents INTEGER, type TEXT,
     status TEXT, category_id TEXT, unite_id TEXT, mode_transfert TEXT,
     justif_attendu INTEGER DEFAULT 1);
+  CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT);
   CREATE TABLE justificatifs (id TEXT PRIMARY KEY, entity_type TEXT, entity_id TEXT,
     obsolete_at TEXT);
   CREATE TABLE remboursements (id TEXT PRIMARY KEY, group_id TEXT, demandeur TEXT,
