@@ -12,24 +12,25 @@ export class IntranetForbiddenError extends Error {
 }
 
 // Pages lisibles (chemins relatifs à la base de l'Intranet), à ajuster ici,
-// nulle part ailleurs. #185 — relevés sur le vrai Intranet : l'accueil
-// (`/` y redirige) et la synthèse des journaux de famille. Les chemins en
-// `/Comptabilite/…` ne l'ont pas encore été : une page absente fait remonter
-// « page introuvable » avec le chemin que lui donne le menu de l'Intranet, et
-// `intranet_connexion` (ou `pnpm intranet:echantillons`) rend ce relevé.
+// nulle part ailleurs. #185 — relevés le 20/12/2026 dans le menu du vrai
+// Intranet (chacune répond 200 en GET, sans redirection) : tout vit sous
+// `/Specialisation/Sgdf/` (`/` et `/Accueil.aspx` redirigent vers l'accueil).
+// Si un chemin change, la page fait remonter « page introuvable » avec le
+// chemin que lui donne le menu ; `intranet_connexion` (ou
+// `pnpm intranet:echantillons`) rend ce relevé.
 export const ALLOWED_PAGES = {
-  accueil: '/Accueil.aspx',
-  journalStructure: '/Comptabilite/JournalStructure.aspx',
-  extractionPaiements: '/Comptabilite/ExtractionPaiements.aspx',
+  accueil: '/Specialisation/Sgdf/Accueil.aspx',
+  journalStructure: '/Specialisation/Sgdf/FluxFinanciers/ConsultationEcrituresStructure.aspx',
+  extractionPaiements: '/Specialisation/Sgdf/Pilotage/Extraction/Paiements.aspx',
   syntheseJournauxFamille: '/Specialisation/Sgdf/FluxFinanciers/SyntheseJournauxFamille.aspx',
   // #156 — pages de pilotage (lecture seule, filtres et exports seulement).
-  benevolatValorise: '/Comptabilite/CalculBenevolatValorise.aspx',
-  prestationActivites: '/Comptabilite/CalculPrestationActivites.aspx',
-  chiffreAffaireAdhesions: '/Comptabilite/ChiffreAffaireAdhesions.aspx',
-  donsLocaux: '/Comptabilite/DonsLocaux.aspx',
+  benevolatValorise: '/Specialisation/Sgdf/Pilotage/ActivitesAnnee/BenevolatValorise.aspx',
+  prestationActivites: '/Specialisation/Sgdf/Pilotage/ActivitesAnnee/PrestationPSCAF.aspx',
+  chiffreAffaireAdhesions: '/Specialisation/Sgdf/Pilotage/Adherents/ChiffreAffaire.aspx',
+  donsLocaux: '/Specialisation/Sgdf/Pilotage/Adherents/DonsLocaux.aspx',
   // #170 — page « Enregistrer un règlement de famille » : lisible (échantillon,
   // filtres) ; sa seule écriture admise est WRITE_CONTROLS, sous confirmation.
-  reglementFamille: '/Comptabilite/EnregistrerReglementFamille.aspx',
+  reglementFamille: '/Specialisation/Sgdf/FluxFinanciers/EnregistrementReglementFamille.aspx',
 } as const;
 
 /** Seule page où une écriture est possible (#170). */

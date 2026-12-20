@@ -119,7 +119,8 @@ function pageDeLaListeBlanche(path: string): IntranetPageKey | null {
 /**
  * Requête gardée. Une redirection vers auth.sgdf.fr = session expirée ; vers
  * la page d'erreur = page introuvable. Un GET suit une redirection vers une
- * page de la liste blanche sur le même hôte (ex. `/` → `/Accueil.aspx`) ;
+ * page de la liste blanche sur le même hôte (ex. `/Accueil.aspx` →
+ * `/Specialisation/Sgdf/Accueil.aspx`) ;
  * toute autre redirection reste une erreur (et jamais suivie après un POST).
  */
 async function rawRequest(
