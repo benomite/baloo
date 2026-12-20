@@ -110,6 +110,32 @@ export class IntranetPageIntrouvableError extends Error {
 
 const PAGE_ERREUR = /\/erreurs?\/erreur\.aspx$/i;
 const MAX_REDIRECTIONS = 3;
+// Page d'aiguillage de l'Intranet : une session qui n'a pas encore de contexte
+// (délégation, saison, individu) y est envoyée avec `redirect=<page demandée>` ;
+// elle pose le contexte puis renvoie vers la page demandée. Relevé le
+// 2026-12-20 : toutes les pages répondaient 302 vers
+// `/Specialisation/Sgdf/Default.aspx?redirect=…&delegation=…&saison=…&individu=…`.
+const PAGE_AIGUILLAGE = '/specialisation/sgdf/default.aspx';
+
+/**
+ * Redirection GET admise : une page de la liste blanche, ou la page
+ * d'aiguillage quand elle renvoie elle-même vers une page de la liste blanche
+ * du même hôte. Rien d'autre (l'aiguillage sans `redirect` reste refusé).
+ */
+function redirectionAdmise(suivante: URL, base: URL): boolean {
+  if (suivante.host !== base.host) return false;
+  if (pageDeLaListeBlanche(suivante.pathname) !== null) return true;
+  if (suivante.pathname.toLowerCase() !== PAGE_AIGUILLAGE) return false;
+  const cible = suivante.searchParams.get('redirect');
+  if (!cible) return false;
+  let url: URL;
+  try {
+    url = new URL(cible, suivante);
+  } catch {
+    return false;
+  }
+  return url.host === base.host && pageDeLaListeBlanche(url.pathname) !== null;
+}
 
 function pageDeLaListeBlanche(path: string): IntranetPageKey | null {
   try {
@@ -123,7 +149,8 @@ function pageDeLaListeBlanche(path: string): IntranetPageKey | null {
  * Requête gardée. Une redirection vers auth.sgdf.fr = session expirée ; vers
  * la page d'erreur = page introuvable. Un GET suit une redirection vers une
  * page de la liste blanche sur le même hôte (ex. `/Accueil.aspx` →
- * `/Specialisation/Sgdf/Accueil.aspx`) ;
+ * `/Specialisation/Sgdf/Accueil.aspx`), y compris en passant par la page
+ * d'aiguillage `Default.aspx?redirect=<page de la liste blanche>` ;
  * toute autre redirection reste une erreur (et jamais suivie après un POST).
  */
 async function rawRequest(
@@ -158,9 +185,8 @@ async function rawRequest(
     const admise =
       method === 'GET' &&
       suivante !== null &&
-      suivante.host === base.host &&
       sauts < MAX_REDIRECTIONS &&
-      pageDeLaListeBlanche(suivante.pathname) !== null;
+      redirectionAdmise(suivante, base);
     if (!admise || !suivante) throw new Error(`Redirection inattendue ${res.status} vers ${loc}`);
     url = suivante;
   }

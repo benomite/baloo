@@ -76,6 +76,35 @@ describe('#185 — accueil et redirections', () => {
     expect((init.headers as Record<string, string>).Cookie).toBe('c=1');
   });
 
+  it("passe par la page d'aiguillage Default.aspx quand elle renvoie vers une page de la liste blanche", async () => {
+    const cible = encodeURIComponent(ALLOWED_PAGES.extractionPaiements);
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(
+        redirection(`/Specialisation/Sgdf/Default.aspx?redirect=${cible}&delegation=1&saison=2&individu=3`),
+      )
+      .mockResolvedValueOnce(redirection(ALLOWED_PAGES.extractionPaiements))
+      .mockResolvedValueOnce(new Response('<html>paiements</html>'));
+    vi.stubGlobal('fetch', fetchSpy);
+    const page = await new IntranetClient('c=1').getPage(ALLOWED_PAGES.extractionPaiements);
+    expect(page.page).toBe('extractionPaiements');
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(url(fetchSpy.mock.calls[1])).toBe('/Specialisation/Sgdf/Default.aspx');
+  });
+
+  it("refuse l'aiguillage sans redirect ou vers une page hors liste blanche", async () => {
+    for (const loc of [
+      '/Specialisation/Sgdf/Default.aspx',
+      `/Specialisation/Sgdf/Default.aspx?redirect=${encodeURIComponent('/Adhesion/SupprimerAdherent.aspx')}`,
+      `/Specialisation/Sgdf/Default.aspx?redirect=${encodeURIComponent('https://ailleurs.exemple.fr' + ALLOWED_PAGES.accueil)}`,
+    ]) {
+      const fetchSpy = vi.fn().mockResolvedValueOnce(redirection(loc));
+      vi.stubGlobal('fetch', fetchSpy);
+      await expect(new IntranetClient('c=1').getPage(ALLOWED_PAGES.accueil)).rejects.toThrow(/Redirection inattendue/);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('ne suit pas une redirection hors liste blanche, ni vers un autre hôte', async () => {
     for (const loc of ['/Adhesion/SupprimerAdherent.aspx', `https://ailleurs.exemple.fr${ALLOWED_PAGES.accueil}`]) {
       const fetchSpy = vi.fn().mockResolvedValueOnce(redirection(loc));
