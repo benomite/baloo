@@ -43,4 +43,39 @@ describe('filtrerPage', () => {
   it('refuse une saison absente', async () => {
     await expect(filtrerPage({} as never, page(), '1999-2000')).rejects.toThrow(/absente/);
   });
+
+  // #193 — « Saison absente des filtres » sur 2026-2027 : le libellé de la liste diffère.
+  const variante = (select: string) => {
+    const h = html.replace(/<select[\s\S]*?<\/select>/, select);
+    return { page: 'syntheseJournauxFamille', html: h, form: parseAspNetForm(h) } as IntranetPage;
+  };
+
+  it('#193 — trouve la saison sous un autre libellé (« Saison 2026 / 2027 », valeur technique)', async () => {
+    const postFilter = vi.fn(async (p: IntranetPage) => p);
+    const p = variante(
+      '<select name="ctl00$MainContent$ddlSaison"><option value="41">Saison 2025 / 2026</option><option value="42" selected="selected">Saison 2026 / 2027</option></select>',
+    );
+    await filtrerPage({ postFilter } as never, p, '2026-2027');
+    const [, input] = postFilter.mock.calls[0] as unknown as [IntranetPage, { values: Record<string, string> }];
+    expect(input.values).toMatchObject({ ctl00$MainContent$ddlSaison: '42' });
+  });
+
+  it('#193 — saison introuvable : l’erreur liste les options lues', async () => {
+    const p = variante('<select name="ctl00$ddlSaison"><option value="1">2024-2025</option><option value="2">2025-2026</option></select>');
+    await expect(filtrerPage({} as never, p, '2026-2027')).rejects.toThrow(
+      /Saison « 2026-2027 » absente des filtres de la page\. Listes lues : ctl00\$ddlSaison = « 2024-2025 », « 2025-2026 »/,
+    );
+  });
+
+  it('#193 — sans liste de saison, applique la période 01/09 → 31/08 aux champs de dates', async () => {
+    const postFilter = vi.fn(async (p: IntranetPage) => p);
+    const p = variante('<input type="text" name="ctl00$txtDateDebut" value="" /><input type="text" name="ctl00$txtDateFin" value="" />');
+    await filtrerPage({ postFilter } as never, p, '2026-2027');
+    const [, input] = postFilter.mock.calls[0] as unknown as [IntranetPage, Record<string, unknown>];
+    expect(input).toMatchObject({
+      kind: 'search',
+      values: { ctl00$txtDateDebut: '01/09/2026', ctl00$txtDateFin: '31/08/2027', ctl00$chkMasquerSoldeNul: 'on' },
+      button: { name: 'ctl00$btnAfficher' },
+    });
+  });
 });

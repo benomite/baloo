@@ -7,7 +7,11 @@
 // formulaire dans web/data/intranet-samples/ (hors git), noms et montants
 // anonymisés. Commence par le relevé des chemins (#185) : chaque page de la
 // liste blanche comparée au menu de l'accueil (`ALLOWED_PAGES` à corriger
-// d'après lui), et les pages citées par ce menu dans liens-menu.json. Les exports (CSV / Excel) se déclenchent avec un contrôle connu :
+// d'après lui), et les pages citées par ce menu dans liens-menu.json. Pour
+// chaque page, affiche les options de ses listes déroulantes (#193 : libellés
+// des saisons) ; pour l'Extraction des paiements, relève la réponse brute de
+// l'export (en-têtes + corps anonymisé), avec les étapes de l'outil, saison en
+// cours. Les autres exports (CSV / Excel) se déclenchent avec un contrôle connu :
 //
 //   pnpm intranet:echantillons <page> <contrôle d'export>
 //
@@ -21,6 +25,9 @@ import { liensAccueil, withIntranet } from '../src/lib/intranet/client';
 import { ALLOWED_PAGES, type IntranetPageKey } from '../src/lib/intranet/guard';
 import { releverPages } from '../src/lib/intranet/menu';
 import { createAnonymiser } from '../src/lib/intranet/anonymise';
+import { optionsDesListes } from '../src/lib/intranet/filtres';
+import { telechargerExportPaiements } from '../src/lib/intranet/paiements';
+import { analyserExport } from '../src/lib/intranet/reponse-export';
 
 async function main() {
   ensureComptawebEnv();
@@ -52,6 +59,32 @@ async function main() {
         JSON.stringify(Object.keys(page.form?.fields ?? {}), null, 2),
       );
       console.log(`✓ ${key}.html`);
+      // #193 — Options des listes déroulantes telles que lues (libellés des saisons).
+      console.log(`  ${optionsDesListes(page.html)}`);
+      if (key === 'extractionPaiements' && !exportControl) {
+        // #193 — Réponse brute de l'export, avec exactement les étapes de l'outil.
+        const fin = new Date().toISOString().slice(0, 10);
+        const [y, m] = fin.split('-').map(Number);
+        const debut = `${m >= 9 ? y : y - 1}-09-01`;
+        try {
+          const { file, contexte } = await telechargerExportPaiements(client, debut, fin);
+          const contenu = analyserExport(file);
+          const entete = [
+            `HTTP ${file.status ?? '?'}`,
+            `Content-Type: ${file.contentType}`,
+            `Content-Disposition: ${file.disposition ?? '(aucun)'}`,
+            `Postback: ${contexte.controle}${contexte.recherche ? ' (après recherche)' : ''}`,
+            `Dates: ${contexte.dates.join(', ') || '(aucun champ reconnu)'} = ${debut} → ${fin}`,
+            `Contenu: ${contenu.type}`,
+          ].join('\n');
+          writeFileSync(resolve(outDir, `${key}.export.entete.txt`), entete + '\n');
+          if (contenu.type === 'csv') writeFileSync(resolve(outDir, `${key}.export.csv`), anon.csv(contenu.texte));
+          if (contenu.type === 'html') writeFileSync(resolve(outDir, `${key}.export.html`), anon.html(contenu.html));
+          console.log(`✓ ${key}.export.entete.txt (${contenu.type}, ${file.contentType})`);
+        } catch (err) {
+          console.log(`✗ ${key} export : ${err instanceof Error ? err.message : err}`);
+        }
+      }
       if (onlyPage && exportControl) {
         const file = await client.download(page, { eventTarget: exportControl });
         const ext = /csv|text/i.test(file.contentType) ? 'csv' : 'xlsx';

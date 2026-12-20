@@ -5,6 +5,7 @@
 import * as cheerio from 'cheerio';
 import { withIntranet, type IntranetClient, type IntranetPage } from './client';
 import { ALLOWED_PAGES } from './guard';
+import { SaisonAbsenteError, anneesSaison, trouverOptionSaison, valeursPeriode } from './filtres';
 
 export interface LigneFamille {
   famille: string;
@@ -83,10 +84,11 @@ export function totalDuCents(lignes: LigneFamille[]): number {
 }
 
 /**
- * Applique les filtres de la page : la saison (liste déroulante dont une option
- * porte la saison demandée) et « masquer les familles au solde nul » (case à
- * cocher dont le nom évoque solde / zéro / nul / masquer). Le postback passe
- * par la garde de lecture seule du client.
+ * Applique les filtres de la page : la saison (option de la liste déroulante,
+ * reconnue par ses années : « 2026-2027 », « 2026/2027 »… ; à défaut, la
+ * période 1/09 → 31/08 dans les champs de dates) et « masquer les familles au
+ * solde nul » (case à cocher dont le nom évoque solde / zéro / nul / masquer).
+ * Le postback passe par la garde de lecture seule du client.
  */
 export async function filtrerPage(
   client: Pick<IntranetClient, 'postFilter'>,
@@ -95,21 +97,15 @@ export async function filtrerPage(
 ): Promise<IntranetPage> {
   if (!page.form) throw new Error('Page sans formulaire : filtres inapplicables.');
   const $ = cheerio.load(page.html);
-  const values: Record<string, string> = {};
-  let seasonSelect: string | null = null;
-  $('select').each((_, el) => {
-    const name = $(el).attr('name');
-    if (!name || seasonSelect) return;
-    const opt = $(el)
-      .find('option')
-      .toArray()
-      .find((o) => norm($(o).text()).includes(norm(saison)) || $(o).attr('value') === saison);
-    if (opt) {
-      seasonSelect = name;
-      values[name] = $(opt).attr('value') ?? $(opt).text();
-    }
-  });
-  if (!seasonSelect) throw new Error(`Saison « ${saison} » absente des filtres de la page.`);
+  let values: Record<string, string> = {};
+  const option = trouverOptionSaison(page.html, saison);
+  const seasonSelect = option?.select ?? null;
+  if (option) values[option.select] = option.value;
+  else {
+    const annees = anneesSaison(saison);
+    if (annees) values = valeursPeriode(page.form.fields, `${annees.debut}-09-01`, `${annees.fin}-08-31`);
+    if (!Object.keys(values).length) throw new SaisonAbsenteError(saison, page.html);
+  }
   const masque = $('input[type="checkbox"]')
     .toArray()
     .map((el) => $(el).attr('name'))
@@ -122,9 +118,10 @@ export async function filtrerPage(
     .toArray()
     .map((el) => ({ name: $(el).attr('name') ?? '', value: $(el).attr('value') ?? $(el).text() }))
     .find((b) => /(recherch|afficher|valider|btnok|rafraich)/i.test(b.name));
+  if (!bouton && !seasonSelect) throw new Error("Bouton d'affichage introuvable : la période ne peut pas être appliquée.");
   return client.postFilter(
     { ...page, form },
-    bouton ? { kind: 'search', values, button: bouton } : { kind: 'filter', values, eventTarget: seasonSelect },
+    bouton ? { kind: 'search', values, button: bouton } : { kind: 'filter', values, eventTarget: seasonSelect! },
   );
 }
 
