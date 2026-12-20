@@ -11,14 +11,17 @@ export class IntranetForbiddenError extends Error {
   }
 }
 
-// Pages lisibles (chemins relatifs à la base de l'Intranet).
-// Les chemins exacts sont à confirmer avec le script `intranet:echantillons`
-// (scripts/intranet-samples.ts) : les ajuster ici, nulle part ailleurs.
+// Pages lisibles (chemins relatifs à la base de l'Intranet), à ajuster ici,
+// nulle part ailleurs. #185 — relevés sur le vrai Intranet : l'accueil
+// (`/` y redirige) et la synthèse des journaux de famille. Les chemins en
+// `/Comptabilite/…` ne l'ont pas encore été : une page absente fait remonter
+// « page introuvable » avec le chemin que lui donne le menu de l'Intranet, et
+// `intranet_connexion` (ou `pnpm intranet:echantillons`) rend ce relevé.
 export const ALLOWED_PAGES = {
-  accueil: '/',
+  accueil: '/Accueil.aspx',
   journalStructure: '/Comptabilite/JournalStructure.aspx',
   extractionPaiements: '/Comptabilite/ExtractionPaiements.aspx',
-  syntheseJournauxFamille: '/Comptabilite/SyntheseJournauxFamille.aspx',
+  syntheseJournauxFamille: '/Specialisation/Sgdf/FluxFinanciers/SyntheseJournauxFamille.aspx',
   // #156 — pages de pilotage (lecture seule, filtres et exports seulement).
   benevolatValorise: '/Comptabilite/CalculBenevolatValorise.aspx',
   prestationActivites: '/Comptabilite/CalculPrestationActivites.aspx',
@@ -26,7 +29,6 @@ export const ALLOWED_PAGES = {
   donsLocaux: '/Comptabilite/DonsLocaux.aspx',
   // #170 — page « Enregistrer un règlement de famille » : lisible (échantillon,
   // filtres) ; sa seule écriture admise est WRITE_CONTROLS, sous confirmation.
-  // Chemin à confirmer avec `intranet:echantillons`.
   reglementFamille: '/Comptabilite/EnregistrerReglementFamille.aspx',
 } as const;
 

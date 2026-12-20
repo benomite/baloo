@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildPostbackBody, parseAspNetForm } from '../aspnet-form';
 import { IntranetClient } from '../client';
+import { ALLOWED_PAGES } from '../guard';
 import { createAnonymiser } from '../anonymise';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -44,7 +45,7 @@ describe('formulaire ASP.NET', () => {
     expect(file.filename).toBe('x.csv');
     const [url, init] = fetchSpy.mock.calls[0] as unknown as [URL, RequestInit];
     expect(init.method).toBe('POST');
-    expect(url.pathname).toBe('/Comptabilite/ExtractionPaiements.aspx');
+    expect(url.pathname).toBe(ALLOWED_PAGES.extractionPaiements);
     const sent = new URLSearchParams(init.body as string);
     expect(sent.get('__VIEWSTATE')).toBe('VS-ABC');
     expect(sent.get('ctl00$btnExportCsv')).toBe('Exporter');

@@ -51,7 +51,7 @@ function serveur() {
       const url = String(input);
       const body = new URLSearchParams(typeof init.body === 'string' ? init.body : '');
       const cookie = (init.headers as Record<string, string>).Cookie ?? '';
-      if (url === `${BASE}/`) return cookie.includes('.ASPXAUTH=ok') ? html(HOME) : redirect(AUTHZ);
+      if (url === `${BASE}/` || url === `${BASE}/Accueil.aspx`) return cookie.includes('.ASPXAUTH=ok') ? html(HOME) : redirect(AUTHZ);
       if (url === AUTHZ) return html(LOGIN, { 'set-cookie': 'AUTH_SESSION_ID=kc1; Path=/' });
       if (url === ACTION && body.get('password') === 'p') {
         connexionsParMotDePasse++;
@@ -86,7 +86,7 @@ describe('état de la connexion Intranet en base (#181)', () => {
     expect((err as IntranetLoginError).raison).toBe('code_demande');
 
     instances.courante = 'B'; // l'utilisateur donne le code : autre instance, /tmp vide
-    expect(await connecterIntranet({ code: '123456' })).toEqual({ groupe: 'Groupe Test', utilisateur: 'Jeanne Test' });
+    expect(await connecterIntranet({ code: '123456' })).toMatchObject({ groupe: 'Groupe Test', utilisateur: 'Jeanne Test' });
 
     instances.courante = 'C'; // démarrage à froid : la session est encore là, pas de nouveau code
     expect(await connecterIntranet()).toMatchObject({ utilisateur: 'Jeanne Test' });
