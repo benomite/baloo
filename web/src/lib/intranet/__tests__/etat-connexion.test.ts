@@ -51,7 +51,7 @@ function serveur() {
       const url = String(input);
       const body = new URLSearchParams(typeof init.body === 'string' ? init.body : '');
       const cookie = (init.headers as Record<string, string>).Cookie ?? '';
-      if (url === `${BASE}/` || url === `${BASE}/Accueil.aspx`) return cookie.includes('.ASPXAUTH=ok') ? html(HOME) : redirect(AUTHZ);
+      if (url === `${BASE}/` || url === `${BASE}/Specialisation/Sgdf/Accueil.aspx`) return cookie.includes('.ASPXAUTH=ok') ? html(HOME) : redirect(AUTHZ);
       if (url === AUTHZ) return html(LOGIN, { 'set-cookie': 'AUTH_SESSION_ID=kc1; Path=/' });
       if (url === ACTION && body.get('password') === 'p') {
         connexionsParMotDePasse++;

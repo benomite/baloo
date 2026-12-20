@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { IntranetClient, type IntranetPage } from '../client';
-import { IntranetForbiddenError, assertRequestAllowed } from '../guard';
+import { ALLOWED_PAGES, IntranetForbiddenError, assertRequestAllowed } from '../guard';
 
 afterEach(() => vi.unstubAllGlobals());
+
+const JOURNAL = ALLOWED_PAGES.journalStructure;
+const EXTRACTION = ALLOWED_PAGES.extractionPaiements;
 
 const page: IntranetPage = {
   page: 'extractionPaiements',
@@ -16,7 +19,7 @@ describe('garde lecture seule de l’Intranet', () => {
     vi.stubGlobal('fetch', fetchSpy);
     const client = new IntranetClient('c=1');
     await expect(client.getPage('/Adhesion/SupprimerAdherent.aspx')).rejects.toBeInstanceOf(IntranetForbiddenError);
-    await expect(client.getPage('/Comptabilite/JournalStructure.aspx/../Admin.aspx')).rejects.toBeInstanceOf(
+    await expect(client.getPage(`${JOURNAL}/../Admin.aspx`)).rejects.toBeInstanceOf(
       IntranetForbiddenError,
     );
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -76,13 +79,18 @@ describe('garde lecture seule de l’Intranet', () => {
   });
 
   it('admet les pages listées et les postbacks de filtre / recherche / export', () => {
-    expect(assertRequestAllowed('GET', '/Comptabilite/JournalStructure.aspx')).toBe('journalStructure');
-    expect(() => assertRequestAllowed('POST', '/Comptabilite/ExtractionPaiements.aspx', { kind: 'filter', control: 'ctl00$ddlPeriode' })).not.toThrow();
-    expect(() => assertRequestAllowed('POST', '/Comptabilite/ExtractionPaiements.aspx', { kind: 'search', control: 'ctl00$btnRechercher' })).not.toThrow();
-    expect(() => assertRequestAllowed('POST', '/Comptabilite/ExtractionPaiements.aspx', { kind: 'export', control: 'ctl00$btnExportCsv' })).not.toThrow();
+    expect(assertRequestAllowed('GET', JOURNAL)).toBe('journalStructure');
+    expect(() => assertRequestAllowed('POST', EXTRACTION, { kind: 'filter', control: 'ctl00$ddlPeriode' })).not.toThrow();
+    expect(() => assertRequestAllowed('POST', EXTRACTION, { kind: 'search', control: 'ctl00$btnRechercher' })).not.toThrow();
+    expect(() => assertRequestAllowed('POST', EXTRACTION, { kind: 'export', control: 'ctl00$btnExportCsv' })).not.toThrow();
+  });
+
+  it('refuse les anciens chemins devinés en /Comptabilite/ (#185)', () => {
+    expect(() => assertRequestAllowed('GET', '/Comptabilite/JournalStructure.aspx')).toThrow(IntranetForbiddenError);
+    expect(() => assertRequestAllowed('GET', '/Accueil.aspx')).toThrow(IntranetForbiddenError);
   });
 
   it('refuse un POST sans postback déclaré', () => {
-    expect(() => assertRequestAllowed('POST', '/Comptabilite/JournalStructure.aspx')).toThrow(IntranetForbiddenError);
+    expect(() => assertRequestAllowed('POST', JOURNAL)).toThrow(IntranetForbiddenError);
   });
 });

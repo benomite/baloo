@@ -69,18 +69,24 @@ describe('tool intranet_connexion', () => {
     expect(res.isError).toBeUndefined();
   });
 
-  it("#185 — lit l'accueil à /Accueil.aspx et rend le relevé des chemins d'après son menu", async () => {
-    const menu = `${HOME.replace('</html>', '')}<a href="/Specialisation/Sgdf/FluxFinanciers/ExtractionPaiements.aspx">x</a></html>`;
+  it("#185 — lit l'accueil sous /Specialisation/Sgdf et rend le relevé des chemins d'après son menu", async () => {
+    const menu = `${HOME.replace('</html>', '')}<a href="Pilotage/Extraction/Paiements.aspx">x</a><a href="/Specialisation/Sgdf/Ailleurs/DonsLocaux.aspx">y</a></html>`;
     const fetchSpy = vi.fn(async () => new Response(menu));
     vi.stubGlobal('fetch', fetchSpy);
     const res = (await tool().handler()) as { content: { text: string }[] };
     const json = JSON.parse(res.content[0].text);
-    expect((fetchSpy.mock.calls[0] as unknown as [URL])[0].pathname).toBe('/Accueil.aspx');
+    expect((fetchSpy.mock.calls[0] as unknown as [URL])[0].pathname).toBe('/Specialisation/Sgdf/Accueil.aspx');
     expect(json.pages).toContainEqual({
       page: 'extractionPaiements',
-      chemin: '/Comptabilite/ExtractionPaiements.aspx',
+      chemin: '/Specialisation/Sgdf/Pilotage/Extraction/Paiements.aspx',
+      statut: 'ok',
+      chemins_menu: ['/Specialisation/Sgdf/Pilotage/Extraction/Paiements.aspx'],
+    });
+    expect(json.pages).toContainEqual({
+      page: 'donsLocaux',
+      chemin: '/Specialisation/Sgdf/Pilotage/Adherents/DonsLocaux.aspx',
       statut: 'a_corriger',
-      chemins_menu: ['/Specialisation/Sgdf/FluxFinanciers/ExtractionPaiements.aspx'],
+      chemins_menu: ['/Specialisation/Sgdf/Ailleurs/DonsLocaux.aspx'],
     });
   });
 

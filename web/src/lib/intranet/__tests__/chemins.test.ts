@@ -11,23 +11,55 @@ import { cheminsDansLeMenu, liensDuMenu, releverPages } from '../menu';
 afterEach(() => vi.unstubAllGlobals());
 
 const redirection = (location: string) => new Response(null, { status: 302, headers: { location } });
-const ERREUR =
-  '/Specialisation/Sgdf/erreurs/Erreur.aspx?aspxerrorpath=/Comptabilite/JournalStructure.aspx';
+const ERREUR = `/Specialisation/Sgdf/erreurs/Erreur.aspx?aspxerrorpath=${ALLOWED_PAGES.journalStructure}`;
+// Menu où le Journal structure aurait déménagé : le relevé doit le dire.
 const MENU = `<html><body><ul id="menu">
-  <li><a href="/Specialisation/Sgdf/FluxFinanciers/JournalStructure.aspx?ids=12">Journal de la structure</a></li>
-  <li><a href="../Specialisation/Sgdf/FluxFinanciers/SyntheseJournauxFamille.aspx">Synthèse</a></li>
-  <li><a href="https://intranet.sgdf.fr/Specialisation/Sgdf/Pilotage/DonsLocaux.aspx">Dons locaux</a></li>
-  <li><a href="https://autre.exemple.fr/Comptabilite/ExtractionPaiements.aspx">ailleurs</a></li>
+  <li><a href="/Specialisation/Sgdf/Ailleurs/ConsultationEcrituresStructure.aspx?ids=12">Journal de la structure</a></li>
+  <li><a href="FluxFinanciers/SyntheseJournauxFamille.aspx">Synthèse</a></li>
+  <li><a href="https://intranet.sgdf.fr/Specialisation/Sgdf/Pilotage/Adherents/DonsLocaux.aspx">Dons locaux</a></li>
+  <li><a href="https://autre.exemple.fr/Specialisation/Sgdf/Pilotage/Extraction/Paiements.aspx">ailleurs</a></li>
   <li><a href="javascript:__doPostBack('ctl00$lnk','')">postback</a></li>
   <li><a href="/Documents/guide.pdf">guide</a></li>
 </ul></body></html>`;
 
+// Relevé du chef sur le vrai Intranet, 20/12/2026 (liens relatifs à l'accueil).
+const MENU_REEL = `<html><body><ul id="menu">
+  <li><a href="FluxFinanciers/ConsultationEcrituresStructure.aspx">Journal structure</a></li>
+  <li><a href="FluxFinanciers/ConsultationEcrituresFamille.aspx">Journal famille</a></li>
+  <li><a href="FluxFinanciers/EnregistrementReglementFamille.aspx">Enregistrer un règlement de famille</a></li>
+  <li><a href="FluxFinanciers/SyntheseJournauxFamille.aspx">Synthèse des journaux de famille</a></li>
+  <li><a href="Pilotage/Extraction/Paiements.aspx">Extraction des paiements</a></li>
+  <li><a href="Pilotage/ActivitesAnnee/BenevolatValorise.aspx">Calcul du bénévolat valorisé</a></li>
+  <li><a href="Pilotage/ActivitesAnnee/PrestationPSCAF.aspx">Prestation activités (PS CAF)</a></li>
+  <li><a href="Pilotage/Adherents/ChiffreAffaire.aspx">Chiffre d'affaire des adhésions</a></li>
+  <li><a href="Pilotage/Adherents/DonsLocaux.aspx">Dons locaux</a></li>
+</ul></body></html>`;
+
 const url = (call: unknown[]) => (call[0] as URL).pathname;
 
-describe('#185 — accueil et redirections', () => {
-  it("lit l'accueil à /Accueil.aspx (« / » y redirige)", () => {
-    expect(ALLOWED_PAGES.accueil).toBe('/Accueil.aspx');
+describe('#185 — chemins relevés sur le vrai Intranet', () => {
+  it("chaque page de la liste blanche est à l'adresse relevée dans le menu (sinon : relancer intranet_connexion et recopier `pages`)", () => {
+    expect(ALLOWED_PAGES).toEqual({
+      accueil: '/Specialisation/Sgdf/Accueil.aspx',
+      journalStructure: '/Specialisation/Sgdf/FluxFinanciers/ConsultationEcrituresStructure.aspx',
+      extractionPaiements: '/Specialisation/Sgdf/Pilotage/Extraction/Paiements.aspx',
+      syntheseJournauxFamille: '/Specialisation/Sgdf/FluxFinanciers/SyntheseJournauxFamille.aspx',
+      benevolatValorise: '/Specialisation/Sgdf/Pilotage/ActivitesAnnee/BenevolatValorise.aspx',
+      prestationActivites: '/Specialisation/Sgdf/Pilotage/ActivitesAnnee/PrestationPSCAF.aspx',
+      chiffreAffaireAdhesions: '/Specialisation/Sgdf/Pilotage/Adherents/ChiffreAffaire.aspx',
+      donsLocaux: '/Specialisation/Sgdf/Pilotage/Adherents/DonsLocaux.aspx',
+      reglementFamille: '/Specialisation/Sgdf/FluxFinanciers/EnregistrementReglementFamille.aspx',
+    });
   });
+
+  it('le relevé du menu réel dit « ok » pour chaque page', () => {
+    const releve = releverPages(liensAccueil(MENU_REEL));
+    expect(releve).toHaveLength(Object.keys(ALLOWED_PAGES).length - 1);
+    for (const r of releve) expect(r, r.page).toMatchObject({ statut: 'ok', chemins_menu: [r.chemin] });
+  });
+});
+
+describe('#185 — accueil et redirections', () => {
 
   it('suit une redirection GET vers une page de la liste blanche sur le même hôte', async () => {
     const fetchSpy = vi
@@ -39,13 +71,13 @@ describe('#185 — accueil et redirections', () => {
     expect(page.page).toBe('accueil');
     expect(page.html).toContain('accueil');
     expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(url(fetchSpy.mock.calls[1])).toBe('/Accueil.aspx');
+    expect(url(fetchSpy.mock.calls[1])).toBe('/Specialisation/Sgdf/Accueil.aspx');
     const init = fetchSpy.mock.calls[1][1] as RequestInit;
     expect((init.headers as Record<string, string>).Cookie).toBe('c=1');
   });
 
   it('ne suit pas une redirection hors liste blanche, ni vers un autre hôte', async () => {
-    for (const loc of ['/Adhesion/SupprimerAdherent.aspx', 'https://ailleurs.exemple.fr/Accueil.aspx']) {
+    for (const loc of ['/Adhesion/SupprimerAdherent.aspx', `https://ailleurs.exemple.fr${ALLOWED_PAGES.accueil}`]) {
       const fetchSpy = vi.fn().mockResolvedValueOnce(redirection(loc));
       vi.stubGlobal('fetch', fetchSpy);
       await expect(new IntranetClient('c=1').getPage(ALLOWED_PAGES.accueil)).rejects.toThrow(/Redirection inattendue/);
@@ -88,9 +120,9 @@ describe('#185 — page introuvable', () => {
     vi.stubGlobal('fetch', fetchSpy);
     const err = await new IntranetClient('c=1').getPage(ALLOWED_PAGES.journalStructure).catch((e) => e);
     expect(err).toBeInstanceOf(IntranetPageIntrouvableError);
-    expect(err.message).toMatch(/introuvable : \/Comptabilite\/JournalStructure\.aspx/);
+    expect(err.message).toContain(`introuvable : ${ALLOWED_PAGES.journalStructure}`);
     expect(err.message).toMatch(/Chemin à corriger dans ALLOWED_PAGES\.journalStructure/);
-    expect(err.message).toContain('/Specialisation/Sgdf/FluxFinanciers/JournalStructure.aspx');
+    expect(err.message).toContain('/Specialisation/Sgdf/Ailleurs/ConsultationEcrituresStructure.aspx');
     expect(err.message).not.toMatch(/Redirection inattendue/);
     expect(url(fetchSpy.mock.calls[1])).toBe(ALLOWED_PAGES.accueil);
   });
@@ -119,9 +151,9 @@ describe('#185 — page introuvable', () => {
 describe('#185 — relevé des chemins dans le menu', () => {
   it('garde les pages .aspx du même hôte, sans paramètres', () => {
     expect(liensAccueil(MENU)).toEqual([
-      '/Specialisation/Sgdf/FluxFinanciers/JournalStructure.aspx',
+      '/Specialisation/Sgdf/Ailleurs/ConsultationEcrituresStructure.aspx',
       '/Specialisation/Sgdf/FluxFinanciers/SyntheseJournauxFamille.aspx',
-      '/Specialisation/Sgdf/Pilotage/DonsLocaux.aspx',
+      '/Specialisation/Sgdf/Pilotage/Adherents/DonsLocaux.aspx',
     ]);
     expect(liensDuMenu('<a href="X.aspx">x</a>', 'https://intranet.sgdf.fr/Dossier/Accueil.aspx')).toEqual([
       '/Dossier/X.aspx',
@@ -133,10 +165,11 @@ describe('#185 — relevé des chemins dans le menu', () => {
     const de = (p: IntranetPageKey) => releve.find((r) => r.page === p);
     expect(releve.map((r) => r.page)).not.toContain('accueil');
     expect(de('syntheseJournauxFamille')).toMatchObject({ statut: 'ok' });
+    expect(de('donsLocaux')).toMatchObject({ statut: 'ok' });
     expect(de('journalStructure')).toMatchObject({
       statut: 'a_corriger',
       chemin: ALLOWED_PAGES.journalStructure,
-      chemins_menu: ['/Specialisation/Sgdf/FluxFinanciers/JournalStructure.aspx'],
+      chemins_menu: ['/Specialisation/Sgdf/Ailleurs/ConsultationEcrituresStructure.aspx'],
     });
     expect(de('extractionPaiements')).toMatchObject({ statut: 'absente_du_menu', chemins_menu: [] });
     expect(cheminsDansLeMenu('donsLocaux', ['/A/donslocaux.ASPX'])).toEqual(['/A/donslocaux.ASPX']);
