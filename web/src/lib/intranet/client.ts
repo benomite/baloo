@@ -57,13 +57,16 @@ export interface IntranetDownload {
   filename: string | null;
   contentType: string;
   bytes: Uint8Array;
+  /** #193 — Statut HTTP et en-tête Content-Disposition bruts, pour décrire une réponse inattendue. */
+  status?: number;
+  disposition?: string | null;
 }
 
 export interface PostbackInput {
   kind: PostbackKind;
   values?: Record<string, string>;
   eventTarget?: string;
-  button?: { name: string; value: string };
+  button?: { name: string; value: string; image?: boolean };
 }
 
 async function openCookie(): Promise<string> {
@@ -219,6 +222,8 @@ export class IntranetClient {
       filename: m ? decodeURIComponent(m[1]) : null,
       contentType: res.headers.get('content-type') ?? 'application/octet-stream',
       bytes: new Uint8Array(await res.arrayBuffer()),
+      status: res.status,
+      disposition: res.headers.get('content-disposition'),
     };
   }
 

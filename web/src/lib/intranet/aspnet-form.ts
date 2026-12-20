@@ -40,8 +40,13 @@ export function buildPostbackBody(
     values?: Record<string, string>;
     /** Cible d'un __doPostBack (liste déroulante, lien). */
     eventTarget?: string;
-    /** Bouton submit cliqué (nom=valeur), alternative à eventTarget. */
-    button?: { name: string; value: string };
+    /**
+     * Bouton submit cliqué (nom=valeur), alternative à eventTarget. #193 — un
+     * bouton image (`<input type="image">`) se poste comme le fait un
+     * navigateur : `nom.x` et `nom.y`, sans `nom=valeur` (sinon ASP.NET ne
+     * voit pas le clic et réaffiche la page).
+     */
+    button?: { name: string; value: string; image?: boolean };
   },
 ): URLSearchParams {
   const body = new URLSearchParams();
@@ -49,7 +54,10 @@ export function buildPostbackBody(
   merged['__EVENTTARGET'] = opts.eventTarget ?? '';
   merged['__EVENTARGUMENT'] = '';
   for (const [k, v] of Object.entries(merged)) body.set(k, v);
-  if (opts.button) body.set(opts.button.name, opts.button.value);
+  if (opts.button?.image) {
+    body.set(`${opts.button.name}.x`, '1');
+    body.set(`${opts.button.name}.y`, '1');
+  } else if (opts.button) body.set(opts.button.name, opts.button.value);
   return body;
 }
 

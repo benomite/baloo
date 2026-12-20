@@ -4,8 +4,10 @@
 // (enfant, naissance, adresse, e-mail…) est abandonné dès le parsing.
 
 import * as cheerio from 'cheerio';
-import { withIntranet, type IntranetClient, type IntranetPage } from './client';
-import { ALLOWED_PAGES } from './guard';
+import { withIntranet, type IntranetClient, type IntranetDownload, type IntranetPage } from './client';
+import { ALLOWED_PAGES, assertPostbackAllowed } from './guard';
+import { valeursPeriode } from './filtres';
+import { analyserExport, decrireReponseHtml, tableauxHtml, type ContexteExport } from './reponse-export';
 
 export type TypePaiement =
   | 'cheque'
@@ -120,7 +122,27 @@ export function parseExtractionPaiements(csv: string): PaiementFamille[] {
   const text = csv.replace(/^﻿/, '');
   const first = text.split(/\r?\n/, 1)[0] ?? '';
   const sep = first.split(';').length >= first.split(',').length ? ';' : ',';
-  const rows = splitCsv(text, sep);
+  return parseLignesPaiements(splitCsv(text, sep));
+}
+
+const aLesColonnes = (row: string[]) =>
+  (['date', 'famille', 'montant', 'type'] as const).every((k) => row.map(norm).some((h) => COLONNES[k].test(h)));
+
+/**
+ * #193 — Export « Excel » qui n'est qu'un tableau HTML : le tableau dont une
+ * ligne porte les colonnes attendues est lu comme le CSV (mêmes colonnes
+ * gardées, le reste abandonné).
+ */
+export function parseExtractionPaiementsHtml(html: string): PaiementFamille[] {
+  for (const rows of tableauxHtml(html)) {
+    const h = rows.findIndex(aLesColonnes);
+    if (h >= 0) return parseLignesPaiements(rows.slice(h));
+  }
+  throw new Error("Tableau des paiements introuvable dans l'export (colonnes date, famille, montant, type).");
+}
+
+/** Lignes déjà découpées, en-tête en premier. */
+function parseLignesPaiements(rows: string[][]): PaiementFamille[] {
   if (!rows.length) return [];
   const headers = rows[0].map(norm);
   const find = (re: RegExp) => headers.findIndex((h) => re.test(h));
@@ -161,24 +183,113 @@ export function totauxParType(paiements: PaiementFamille[]): PaiementsResult['to
   return t;
 }
 
-const isoToFr = (iso: string) => iso.split('-').reverse().join('/');
+const EXPORT = /(export|excel|csv|xls|telecharg|download)/i;
 
-function exportButton(html: string): { name: string; value: string } | null {
+export type ControleExport =
+  | { button: { name: string; value: string; image?: boolean } }
+  | { eventTarget: string };
+
+/**
+ * #193 — Contrôle d'export, cliqué comme le ferait un navigateur : bouton
+ * submit, bouton image (posté en `.x` / `.y`), ou lien / bouton qui appelle
+ * `__doPostBack('cible', …)`. L'export « détaillé » est préféré.
+ */
+export function controleExport(html: string): ControleExport | null {
   const $ = cheerio.load(html);
-  const buttons = $('input[type=submit], input[type=image], button[type=submit]')
-    .toArray()
-    .map((el) => ({ name: $(el).attr('name') ?? '', value: $(el).attr('value') ?? $(el).text() }))
-    .filter((b) => /(export|excel|csv|xls|telecharg|download)/i.test(b.name));
-  return buttons.find((b) => /detail/i.test(b.name + b.value)) ?? buttons[0] ?? null;
+  const candidats: Array<{ ctrl: ControleExport; texte: string }> = [];
+  $('input[type=submit], input[type=image], button').each((_, el) => {
+    const name = $(el).attr('name') ?? '';
+    if (!name || !EXPORT.test(name)) return;
+    const image = ($(el).attr('type') ?? '').toLowerCase() === 'image';
+    const value = $(el).attr('value') ?? $(el).text().trim();
+    const texte = `${name} ${value} ${$(el).attr('title') ?? ''} ${$(el).attr('alt') ?? ''}`;
+    candidats.push({ ctrl: { button: image ? { name, value: '', image: true } : { name, value } }, texte });
+  });
+  $('a[href*="__doPostBack"], [onclick*="__doPostBack"]').each((_, el) => {
+    const js = `${$(el).attr('href') ?? ''} ${$(el).attr('onclick') ?? ''}`;
+    const m = js.match(/__doPostBack\(\s*['"]([^'"]+)['"]/);
+    if (!m || !EXPORT.test(m[1])) return;
+    const texte = `${m[1]} ${$(el).text()} ${$(el).attr('title') ?? ''}`;
+    candidats.push({ ctrl: { eventTarget: m[1] }, texte });
+  });
+  return (candidats.find((c) => /detail/i.test(norm(c.texte))) ?? candidats[0])?.ctrl ?? null;
 }
 
-function dateFields(page: IntranetPage): { debut?: string; fin?: string } {
-  // Les champs techniques ASP.NET (__VIEWSTATE, __VIEWSTATEGENERATOR…) sont exclus.
-  const names = Object.keys(page.form?.fields ?? {}).filter((n) => !n.split('$').pop()!.startsWith('__'));
-  const last = (n: string) => n.split('$').pop() ?? '';
+const nomControle = (c: ControleExport) => ('button' in c ? c.button.name : c.eventTarget);
+
+/** Bouton « Rechercher / Afficher » admis par la garde, s'il y en a un. */
+function boutonRecherche(html: string): { name: string; value: string } | null {
+  const $ = cheerio.load(html);
+  for (const el of $('input[type=submit], button[type=submit]').toArray()) {
+    const name = $(el).attr('name') ?? '';
+    if (!name || EXPORT.test(name)) continue;
+    try {
+      assertPostbackAllowed('search', name);
+    } catch {
+      continue;
+    }
+    return { name, value: $(el).attr('value') ?? $(el).text().trim() };
+  }
+  return null;
+}
+
+/** Valeurs de période limitées aux champs que le formulaire porte vraiment. */
+function valeursDuFormulaire(page: IntranetPage, du: string, au: string): Record<string, string> {
+  return page.form ? valeursPeriode(page.form.fields, du, au) : {};
+}
+
+/**
+ * Lit l'export détaillé comme un navigateur : dates remplies, « Rechercher »
+ * d'abord s'il existe (l'export porte sur le résultat affiché), puis le clic
+ * d'export sur la page rafraîchie. Une réponse HTML est lue si c'est un
+ * tableau en pièce jointe, sinon l'erreur dit ce que l'Intranet a renvoyé.
+ */
+export async function exporterPaiements(client: IntranetClient, du: string, au: string): Promise<PaiementFamille[]> {
+  const { file, contexte } = await telechargerExportPaiements(client, du, au);
+  const contenu = analyserExport(file);
+  if (contenu.type === 'csv') return parseExtractionPaiements(contenu.texte);
+  if (contenu.type === 'binaire') {
+    throw new Error(
+      `Export Excel (${contenu.format}, ${file.contentType}${file.filename ? `, ${file.filename}` : ''}) : seul le CSV (ou un tableau HTML) est lu.`,
+    );
+  }
+  if (contenu.pieceJointe) return parseExtractionPaiementsHtml(contenu.html);
+  throw new Error(decrireReponseHtml(contenu.html, file, contexte));
+}
+
+/** Réponse brute de l'export (aussi relevée par `pnpm intranet:echantillons`). */
+export async function telechargerExportPaiements(
+  client: IntranetClient,
+  du: string,
+  au: string,
+): Promise<{ file: IntranetDownload; contexte: ContexteExport }> {
+  const page = await client.getPage(ALLOWED_PAGES.extractionPaiements);
+  if (!controleExport(page.html)) {
+    throw new Error("Bouton d'export introuvable sur la page Extraction des paiements.");
+  }
+  let courante = page;
+  const recherche = boutonRecherche(page.html);
+  if (recherche) {
+    courante = await client.postFilter(page, { kind: 'search', values: valeursDuFormulaire(page, du, au), button: recherche });
+  }
+  const ctrl = controleExport(courante.html);
+  if (!ctrl) {
+    const titre = cheerio.load(courante.html)('title').first().text().replace(/\s+/g, ' ').trim();
+    throw new Error(
+      `Bouton d'export absent de la page Extraction des paiements après la recherche (${recherche!.name}) : page reçue « ${titre || 'sans titre'} ».`,
+    );
+  }
+  const values = valeursDuFormulaire(courante, du, au);
+  const file = await client.download(courante, { values, ...ctrl });
   return {
-    debut: names.find((n) => /(datedebut|txtdebut|datedu|^debut$|^du$)/i.test(last(n))),
-    fin: names.find((n) => /(datefin|txtfin|dateau|^fin$|^au$)/i.test(last(n))),
+    file,
+    contexte: {
+      page: 'Extraction des paiements',
+      cle: 'extractionPaiements',
+      controle: nomControle(ctrl),
+      dates: Object.keys(values),
+      recherche: recherche !== null,
+    },
   };
 }
 
@@ -188,26 +299,9 @@ export async function lirePaiementsFamilles(
   type?: TypePaiement,
   clientFor: typeof withIntranet = withIntranet,
 ): Promise<PaiementsResult> {
-  const csv = await clientFor(async (client: IntranetClient) => {
-    const page = await client.getPage(ALLOWED_PAGES.extractionPaiements);
-    const button = exportButton(page.html);
-    if (!button) throw new Error("Bouton d'export introuvable sur la page Extraction des paiements.");
-    const { debut, fin } = dateFields(page);
-    const values: Record<string, string> = {};
-    if (debut) values[debut] = isoToFr(du);
-    if (fin) values[fin] = isoToFr(au);
-    const file = await client.download(page, { values, button });
-    if (!/csv|text|octet/i.test(file.contentType) || (file.filename && /\.xlsx?$/i.test(file.filename))) {
-      throw new Error(
-        `Export non CSV (${file.contentType}${file.filename ? `, ${file.filename}` : ''}) : seul le CSV est lu.`,
-      );
-    }
-    let text = new TextDecoder('utf-8').decode(file.bytes);
-    if (text.includes('�')) text = new TextDecoder('windows-1252').decode(file.bytes);
-    return text;
-  });
+  const lus = await clientFor((client: IntranetClient) => exporterPaiements(client, du, au));
   // Filtrage local aussi : ne dépend pas du fonctionnement des filtres de la page.
-  const paiements = parseExtractionPaiements(csv).filter(
+  const paiements = lus.filter(
     (p) => p.date >= du && p.date <= au && (!type || p.type === type),
   );
   return { du, au, type: type ?? null, paiements, totaux_par_type: totauxParType(paiements) };
