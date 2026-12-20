@@ -21,7 +21,7 @@ vi.mock('../auth', async (orig) => ({
   resumeIntranetLogin: resume,
 }));
 
-import { checkIntranetSession } from '../client';
+import { candidatsIdentite, checkIntranetSession } from '../client';
 import { IntranetLoginError } from '../auth';
 import { registerIntranetTools } from '../../mcp/tools/intranet';
 import { captureTools } from '../../mcp/tools/__tests__/test-helpers';
@@ -59,6 +59,21 @@ describe('session Intranet', () => {
   });
 });
 
+describe('#193 — candidats de l’identité dans l’accueil (intranet:echantillons)', () => {
+  it('rend balise, id et classe des éléments évocateurs, jamais leur texte', () => {
+    const html =
+      '<html><div id="entete"><span id="ctl00_lblNomConnecte" class="nom">Jeanne Test</span>' +
+      '<div class="structure-courante"><b>Groupe Test</b></div><span class="user"></span>' +
+      '<input id="txtUser" value="x"/><span id="autre">Rien</span></div></html>';
+    const c = candidatsIdentite(html);
+    expect(c).toEqual([
+      { balise: 'span', id: 'ctl00_lblNomConnecte', classe: 'nom' },
+      { balise: 'div', id: null, classe: 'structure-courante' },
+    ]);
+    expect(JSON.stringify(c)).not.toMatch(/Jeanne|Groupe Test/);
+  });
+});
+
 describe('tool intranet_connexion', () => {
   const tool = () => captureTools(registerIntranetTools).intranet_connexion;
 
@@ -67,6 +82,23 @@ describe('tool intranet_connexion', () => {
     const res = (await tool().handler()) as { content: { text: string }[]; isError?: boolean };
     expect(JSON.parse(res.content[0].text)).toMatchObject({ connecte: true, groupe: 'Groupe Test' });
     expect(res.isError).toBeUndefined();
+  });
+
+  it('#193 — groupe / utilisateur non lus : la note dit que la session est ouverte et où regarder', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html><div class="bandeau">Mme Test</div></html>')));
+    const res = (await tool().handler()) as { content: { text: string }[]; isError?: boolean };
+    const json = JSON.parse(res.content[0].text);
+    expect(json).toMatchObject({ connecte: true, groupe: null, utilisateur: null });
+    expect(json.identite_note).toMatch(/session est pourtant ouverte/);
+    expect(json.identite_note).toMatch(/intranet:echantillons/);
+    expect(res.isError).toBeUndefined();
+  });
+
+  it('#193 — groupe / utilisateur lus : pas de note ; ids lus sans tenir compte de la casse', async () => {
+    const home = '<html><span id="ctl00_LblUTILISATEUR">Jeanne Test</span><span id="ctl00_LBLSTRUCTURE">Groupe Test</span></html>';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(home)));
+    const json = JSON.parse(((await tool().handler()) as { content: { text: string }[] }).content[0].text);
+    expect(json).toMatchObject({ groupe: 'Groupe Test', utilisateur: 'Jeanne Test', identite_note: null });
   });
 
   it("#185 — lit l'accueil sous /Specialisation/Sgdf et rend le relevé des chemins d'après son menu", async () => {

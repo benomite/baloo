@@ -21,7 +21,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ensureComptawebEnv } from '../src/lib/comptaweb/env-loader';
-import { liensAccueil, withIntranet } from '../src/lib/intranet/client';
+import { candidatsIdentite, liensAccueil, parseIdentity, withIntranet } from '../src/lib/intranet/client';
 import { ALLOWED_PAGES, type IntranetPageKey } from '../src/lib/intranet/guard';
 import { releverPages } from '../src/lib/intranet/menu';
 import { createAnonymiser } from '../src/lib/intranet/anonymise';
@@ -39,7 +39,15 @@ async function main() {
   const pages = (onlyPage ? [onlyPage] : Object.keys(ALLOWED_PAGES).filter((k) => k !== 'accueil')) as IntranetPageKey[];
   await withIntranet(async (client) => {
     // #185 — Relevé des chemins : ce que le menu de l'accueil dit de chaque page.
-    const liens = liensAccueil((await client.getPage(ALLOWED_PAGES.accueil)).html);
+    const accueil = (await client.getPage(ALLOWED_PAGES.accueil)).html;
+    const liens = liensAccueil(accueil);
+    // #193 — Où l'accueil affiche groupe / utilisateur (ids et classes, sans texte).
+    const identite = parseIdentity(accueil);
+    writeFileSync(
+      resolve(outDir, 'accueil.identite.json'),
+      JSON.stringify({ lus: { groupe: !!identite.groupe, utilisateur: !!identite.utilisateur }, candidats: candidatsIdentite(accueil) }, null, 2),
+    );
+    console.log(`${identite.groupe && identite.utilisateur ? '✓' : '✗'} accueil.identite.json (groupe ${identite.groupe ? 'lu' : 'non lu'}, utilisateur ${identite.utilisateur ? 'lu' : 'non lu'})`);
     for (const r of releverPages(liens)) {
       console.log(`${r.statut === 'ok' ? '✓' : '✗'} ${r.page} : ${r.chemin} — ${r.statut}${r.chemins_menu.length ? ` (menu : ${r.chemins_menu.join(', ')})` : ''}`);
     }

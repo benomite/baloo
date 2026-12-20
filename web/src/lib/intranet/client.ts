@@ -293,10 +293,34 @@ export function parseIdentity(html: string): { groupe: string | null; utilisateu
   const $ = cheerio.load(html);
   const pick = (sel: string) => $(sel).first().text().replace(/\s+/g, ' ').trim() || null;
   return {
-    utilisateur: pick('[id*="lblUtilisateur"], [id*="lblNomUtilisateur"], [id*="UserName"], .user-name'),
-    groupe: pick('[id*="lblStructure"], [id*="lblGroupe"], [id*="StructureCourante"], .structure-name'),
+    utilisateur: pick('[id*="lblUtilisateur" i], [id*="lblNomUtilisateur" i], [id*="UserName" i], .user-name'),
+    groupe: pick('[id*="lblStructure" i], [id*="lblGroupe" i], [id*="StructureCourante" i], .structure-name'),
   };
 }
+
+/**
+ * #193 — Éléments de l'accueil qui pourraient porter groupe / utilisateur
+ * (id ou classe évocateurs), sans leur texte : de quoi choisir les bons
+ * sélecteurs d'après la vraie page, sans recopier un nom.
+ */
+export function candidatsIdentite(html: string): { balise: string; id: string | null; classe: string | null }[] {
+  const $ = cheerio.load(html);
+  const evocateur = /user|utilisateur|login|structure|groupe|profil|compte|identit|connect/i;
+  const out: { balise: string; id: string | null; classe: string | null }[] = [];
+  $('[id], [class]').each((_, el) => {
+    const $el = $(el);
+    const id = $el.attr('id') ?? null;
+    const classe = $el.attr('class') ?? null;
+    if (!evocateur.test(`${id ?? ''} ${classe ?? ''}`)) return;
+    if (el.tagName === 'input' || el.tagName === 'script' || el.tagName === 'form') return;
+    if (!$el.text().trim()) return;
+    out.push({ balise: el.tagName, id, classe });
+  });
+  return out;
+}
+
+const IDENTITE_NON_LUE =
+  "Groupe et utilisateur introuvables dans l'en-tête de l'accueil : la session est pourtant ouverte (l'accueil et son menu ont été lus), ce sont les sélecteurs de parseIdentity qui ne correspondent pas à la page. `pnpm intranet:echantillons` relève les éléments candidats (accueil.identite.json).";
 
 export async function checkIntranetSession(): Promise<{ groupe: string | null; utilisateur: string | null }> {
   return withIntranet(async (client) => parseIdentity((await client.getPage(ALLOWED_PAGES.accueil)).html));
@@ -305,6 +329,8 @@ export async function checkIntranetSession(): Promise<{ groupe: string | null; u
 export interface ConnexionIntranet {
   groupe: string | null;
   utilisateur: string | null;
+  /** #193 — Pourquoi groupe / utilisateur manquent, quand ils manquent (null sinon). */
+  identite_note: string | null;
   /** #185 — Chemin de chaque page de la liste blanche, comparé au menu de l'accueil. */
   pages: RelevePage[];
 }
@@ -312,7 +338,12 @@ export interface ConnexionIntranet {
 /** Identité et relevé des chemins, lus dans l'accueil. */
 async function lireAccueil(client: IntranetClient): Promise<ConnexionIntranet> {
   const accueil = await client.getPage(ALLOWED_PAGES.accueil);
-  return { ...parseIdentity(accueil.html), pages: releverPages(liensAccueil(accueil.html)) };
+  const id = parseIdentity(accueil.html);
+  return {
+    ...id,
+    identite_note: id.groupe && id.utilisateur ? null : IDENTITE_NON_LUE,
+    pages: releverPages(liensAccueil(accueil.html)),
+  };
 }
 
 /**
