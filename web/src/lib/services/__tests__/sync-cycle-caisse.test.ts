@@ -17,7 +17,7 @@ const DDL = `
     numero_piece TEXT, cw_numero_piece TEXT, status TEXT NOT NULL DEFAULT 'draft',
     justif_attendu INTEGER NOT NULL DEFAULT 1, comptaweb_synced INTEGER NOT NULL DEFAULT 0,
     ligne_bancaire_id INTEGER, ligne_bancaire_sous_index INTEGER, comptaweb_ecriture_id INTEGER,
-    notes TEXT,
+    ventilation_group_id TEXT, notes TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );

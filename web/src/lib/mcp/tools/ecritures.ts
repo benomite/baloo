@@ -5,11 +5,16 @@ import { notFoundError, toolError } from '../errors';
 import { PAGING_SHAPE, envelopeOfPage, listResult, lastSuccessfulSyncAt, docListe } from '../paging';
 import { listEcritures, updateEcriture, batchUpdateEcritures } from '@/lib/services/ecritures';
 import { buildEcrituresCsv } from '@/lib/services/ecritures-export';
-import { ventilateDraft, VENTILATE_MESSAGES } from '@/lib/services/ecritures-ventilate';
+import {
+  ventilateDraft,
+  VENTILATE_MESSAGES,
+  sortirDuGroupeVentilation,
+  SORTIR_GROUPE_MESSAGES,
+} from '@/lib/services/ecritures-ventilate';
 import { fusionnerBrouillons } from '@/lib/services/ecritures-fusion';
 import { ECRITURE_STATUSES, ECRITURE_TYPES, MODES_TRANSFERT, type EcritureStatus } from '@/lib/types';
 import { pendingStatuses } from '@/lib/services/ecritures-status';
-import { parseAmount } from '@/lib/format';
+import { parseAmount, formatAmount } from '@/lib/format';
 import { buildUpdateReport, describeNotApplied } from '@/lib/services/ecritures-update-report';
 
 const ECRITURE_STATUS_ENUM = z.enum(ECRITURE_STATUSES);
@@ -375,6 +380,59 @@ export function registerEcrituresTools(server: McpServer, ctx: McpContext) {
             type: 'text' as const,
             text: JSON.stringify(
               { ok: true, ventilation_group_id: result.ventilation_group_id ?? null, ids: result.ids ?? [] },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    },
+  );
+
+  // ─── sortir_du_groupe_ventilation (#192) ─────────────────────────────
+  //
+  // Une écriture qui n'est plus un brouillon (miroir Comptaweb, agrégat
+  // remplacé…) coincée dans le groupe de ventilation d'un brouillon bloque
+  // `ventiler_ecriture` et l'envoi du brouillon. Ce tool l'en sort.
+  server.tool(
+    'sortir_du_groupe_ventilation',
+    [
+      "Sort du groupe de ventilation d'un brouillon une écriture qui n'y a pas sa place : une écriture qui n'est",
+      "plus un brouillon (miroir Comptaweb, agrégat remplacé, supprimée…) rattachée par erreur au découpage d'un",
+      "brouillon — par exemple une écriture du national accrochée à une adhésion. Tant qu'elle y est,",
+      "ventiler_ecriture refuse de refaire le groupe et l'envoi du brouillon emporte une ligne qui n'est pas la sienne.",
+      "L'écriture quitte le groupe ET la ligne bancaire du brouillon (elle ne la représente pas) ; rien n'est",
+      "supprimé, son lien Comptaweb et ses pièces restent. Un groupe réduit à une ligne redevient une écriture simple.",
+      "Refusé pour une ligne encore brouillon (refaire le découpage avec ventiler_ecriture) et pour un groupe",
+      "sans brouillon (ventilation déjà dans Comptaweb). Opération locale, rien n'est envoyé à Comptaweb.",
+      "Renvoie { ok, ventilation_group_id, restants, total_restant, ligne_bancaire_detachee } : si total_restant",
+      "n'égale plus le montant de la ligne bancaire, corrige le montant du brouillon (update_ecriture) puis reventile.",
+    ].join(' '),
+    {
+      id: z.string().describe("ID de l'écriture à sortir du groupe (ex: ECR-2026-123)."),
+    },
+    async ({ id }) => {
+      const result = await sortirDuGroupeVentilation(ecritureCtx, id);
+      if (!result.ok && result.reason) {
+        return toolError(
+          SORTIR_GROUPE_MESSAGES[result.reason],
+          "Vérifie l'id et le statut de l'écriture (list_ecritures).",
+        );
+      }
+      const total = result.total_restant_cents ?? 0;
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify(
+              {
+                ok: true,
+                ventilation_group_id: result.ventilation_group_id,
+                restants: result.restants ?? [],
+                total_restant: formatAmount(total),
+                total_restant_cents: total,
+                ligne_bancaire_detachee: result.ligne_bancaire_detachee ?? null,
+              },
               null,
               2,
             ),
