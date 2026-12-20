@@ -5,7 +5,9 @@
 // À lancer À LA MAIN, avec TES identifiants SGDF (jamais en CI). Lit les pages
 // de la liste blanche, enregistre leur HTML et la liste des contrôles du
 // formulaire dans web/data/intranet-samples/ (hors git), noms et montants
-// anonymisés. Les exports (CSV / Excel) se déclenchent avec un contrôle connu :
+// anonymisés. Commence par le relevé des chemins (#185) : chaque page de la
+// liste blanche comparée au menu de l'accueil (`ALLOWED_PAGES` à corriger
+// d'après lui), et les pages citées par ce menu dans liens-menu.json. Les exports (CSV / Excel) se déclenchent avec un contrôle connu :
 //
 //   pnpm intranet:echantillons <page> <contrôle d'export>
 //
@@ -15,8 +17,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ensureComptawebEnv } from '../src/lib/comptaweb/env-loader';
-import { withIntranet } from '../src/lib/intranet/client';
+import { liensAccueil, withIntranet } from '../src/lib/intranet/client';
 import { ALLOWED_PAGES, type IntranetPageKey } from '../src/lib/intranet/guard';
+import { releverPages } from '../src/lib/intranet/menu';
 import { createAnonymiser } from '../src/lib/intranet/anonymise';
 
 async function main() {
@@ -28,8 +31,21 @@ async function main() {
 
   const pages = (onlyPage ? [onlyPage] : Object.keys(ALLOWED_PAGES).filter((k) => k !== 'accueil')) as IntranetPageKey[];
   await withIntranet(async (client) => {
+    // #185 — Relevé des chemins : ce que le menu de l'accueil dit de chaque page.
+    const liens = liensAccueil((await client.getPage(ALLOWED_PAGES.accueil)).html);
+    for (const r of releverPages(liens)) {
+      console.log(`${r.statut === 'ok' ? '✓' : '✗'} ${r.page} : ${r.chemin} — ${r.statut}${r.chemins_menu.length ? ` (menu : ${r.chemins_menu.join(', ')})` : ''}`);
+    }
+    writeFileSync(resolve(outDir, 'liens-menu.json'), JSON.stringify(liens, null, 2));
+    console.log(`✓ liens-menu.json (${liens.length} pages citées par le menu)`);
     for (const key of pages) {
-      const page = await client.getPage(ALLOWED_PAGES[key]);
+      let page;
+      try {
+        page = await client.getPage(ALLOWED_PAGES[key]);
+      } catch (err) {
+        console.log(`✗ ${key} : ${err instanceof Error ? err.message : err}`);
+        continue;
+      }
       writeFileSync(resolve(outDir, `${key}.html`), anon.html(page.html));
       writeFileSync(
         resolve(outDir, `${key}.champs.json`),

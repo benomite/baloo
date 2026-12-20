@@ -13,7 +13,15 @@ import {
   resumeIntranetLogin,
 } from './auth';
 import { buildPostbackBody, parseAspNetForm, postbackControls, type AspNetForm } from './aspnet-form';
-import { ALLOWED_PAGES, IntranetForbiddenError, assertRequestAllowed, type IntranetPageKey, type PostbackKind } from './guard';
+import {
+  ALLOWED_PAGES,
+  IntranetForbiddenError,
+  assertPageAllowed,
+  assertRequestAllowed,
+  type IntranetPageKey,
+  type PostbackKind,
+} from './guard';
+import { cheminsDansLeMenu, liensDuMenu, releverPages, type RelevePage } from './menu';
 
 // #181 : en base (chiffrée), pour survivre aux démarrages à froid : avec la
 // double authentification, une session perdue coûte un code à l'utilisateur.
@@ -72,27 +80,91 @@ async function openCookie(): Promise<string> {
   return result.cookieHeader;
 }
 
+/**
+ * #185 — L'Intranet renvoie vers sa page d'erreur quand la page demandée
+ * n'existe pas (`/Specialisation/Sgdf/erreurs/Erreur.aspx?aspxerrorpath=…`) :
+ * c'est le chemin de la liste blanche qui est faux.
+ */
+export class IntranetPageIntrouvableError extends Error {
+  constructor(
+    public readonly chemin: string,
+    /** Chemins où le menu de l'Intranet cite la même page (vide si inconnu). */
+    public readonly cheminsMenu: string[] = [],
+    page?: IntranetPageKey,
+  ) {
+    const cle = page ? `ALLOWED_PAGES.${page}` : 'ALLOWED_PAGES';
+    const indice = !page
+      ? ''
+      : cheminsMenu.length
+        ? ` Le menu de l'Intranet la place à : ${cheminsMenu.join(', ')}.`
+        : " Le menu de l'Intranet ne la cite pas sous ce nom : relever son adresse dans un navigateur.";
+    super(
+      `Page Intranet introuvable : ${chemin} (l'Intranet renvoie vers sa page d'erreur). Chemin à corriger dans ${cle} (web/src/lib/intranet/guard.ts).${indice}`,
+    );
+    this.name = 'IntranetPageIntrouvableError';
+  }
+}
+
+const PAGE_ERREUR = /\/erreurs?\/erreur\.aspx$/i;
+const MAX_REDIRECTIONS = 3;
+
+function pageDeLaListeBlanche(path: string): IntranetPageKey | null {
+  try {
+    return assertPageAllowed(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Requête gardée. Une redirection vers auth.sgdf.fr = session expirée ; vers
+ * la page d'erreur = page introuvable. Un GET suit une redirection vers une
+ * page de la liste blanche sur le même hôte (ex. `/` → `/Accueil.aspx`) ;
+ * toute autre redirection reste une erreur (et jamais suivie après un POST).
+ */
 async function rawRequest(
   cookie: string,
   method: 'GET' | 'POST',
   path: string,
   body?: URLSearchParams,
-): Promise<Response> {
-  const url = new URL(path, intranetBaseUrl());
-  const headers: Record<string, string> = {
-    Cookie: cookie,
-    'User-Agent': USER_AGENT,
-    Accept: 'text/html,application/xhtml+xml,application/octet-stream,*/*',
-  };
-  if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
-  const res = await fetch(url, { method, redirect: 'manual', headers, body: body?.toString() });
-  if (res.status >= 300 && res.status < 400) {
+): Promise<{ res: Response; path: string }> {
+  const base = new URL(intranetBaseUrl());
+  let url = new URL(path, base);
+  for (let sauts = 0; ; sauts++) {
+    const headers: Record<string, string> = {
+      Cookie: cookie,
+      'User-Agent': USER_AGENT,
+      Accept: 'text/html,application/xhtml+xml,application/octet-stream,*/*',
+    };
+    if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    const res = await fetch(url, { method, redirect: 'manual', headers, body: body?.toString() });
+    if (res.status < 300 || res.status >= 400) {
+      if (!res.ok) throw new Error(`${method} ${url.pathname} a échoué : HTTP ${res.status}`);
+      return { res, path: url.pathname };
+    }
     const loc = res.headers.get('location');
     if (isAuthRedirect(loc) || /login|signin/i.test(loc ?? '')) throw new IntranetSessionExpiredError();
-    throw new Error(`Redirection inattendue ${res.status} vers ${loc}`);
+    let suivante: URL | null = null;
+    try {
+      suivante = loc ? new URL(loc, url) : null;
+    } catch {
+      suivante = null;
+    }
+    if (suivante && PAGE_ERREUR.test(suivante.pathname)) throw new IntranetPageIntrouvableError(url.pathname);
+    const admise =
+      method === 'GET' &&
+      suivante !== null &&
+      suivante.host === base.host &&
+      sauts < MAX_REDIRECTIONS &&
+      pageDeLaListeBlanche(suivante.pathname) !== null;
+    if (!admise || !suivante) throw new Error(`Redirection inattendue ${res.status} vers ${loc}`);
+    url = suivante;
   }
-  if (!res.ok) throw new Error(`${method} ${path} a échoué : HTTP ${res.status}`);
-  return res;
+}
+
+/** #185 — Liens du menu de l'accueil : chemins .aspx du même hôte. */
+export function liensAccueil(html: string): string[] {
+  return liensDuMenu(html, new URL(ALLOWED_PAGES.accueil, intranetBaseUrl()).toString());
 }
 
 function safeForm(html: string): AspNetForm | null {
@@ -108,9 +180,25 @@ export class IntranetClient {
 
   async getPage(path: string): Promise<IntranetPage> {
     const page = assertRequestAllowed('GET', path); // avant tout appel réseau
-    const res = await rawRequest(this.cookie, 'GET', ALLOWED_PAGES[page]);
-    const html = await res.text();
-    return { page, html, form: safeForm(html) };
+    let lu: { res: Response; path: string };
+    try {
+      lu = await rawRequest(this.cookie, 'GET', ALLOWED_PAGES[page]);
+    } catch (err) {
+      if (!(err instanceof IntranetPageIntrouvableError) || page === 'accueil') throw err;
+      throw new IntranetPageIntrouvableError(err.chemin, await this.cheminsDuMenu(page), page);
+    }
+    const html = await lu.res.text();
+    // Redirection suivie : la page servie est celle de la liste blanche où l'on a abouti.
+    return { page: assertPageAllowed(lu.path), html, form: safeForm(html) };
+  }
+
+  /** Où le menu de l'accueil cite la page ; au mieux : une erreur ici ne masque pas « page introuvable ». */
+  private async cheminsDuMenu(page: IntranetPageKey): Promise<string[]> {
+    try {
+      return cheminsDansLeMenu(page, liensAccueil((await this.getPage(ALLOWED_PAGES.accueil)).html));
+    } catch {
+      return [];
+    }
   }
 
   /** Postback de filtre / recherche : renvoie la page rafraîchie. */
@@ -150,7 +238,7 @@ export class IntranetClient {
         throw new IntranetForbiddenError(`Valeur refusée (champ absent du formulaire) : ${key}`);
       }
     }
-    const res = await rawRequest(this.cookie, 'POST', path, buildPostbackBody(current.form, input));
+    const { res } = await rawRequest(this.cookie, 'POST', path, buildPostbackBody(current.form, input));
     const html = await res.text();
     return { page: current.page, html, form: safeForm(html) };
   }
@@ -169,7 +257,7 @@ export class IntranetClient {
       }
     }
     const body = buildPostbackBody(current.form, input);
-    return rawRequest(this.cookie, 'POST', path, body);
+    return (await rawRequest(this.cookie, 'POST', path, body)).res;
   }
 }
 
@@ -205,7 +293,20 @@ export function parseIdentity(html: string): { groupe: string | null; utilisateu
 }
 
 export async function checkIntranetSession(): Promise<{ groupe: string | null; utilisateur: string | null }> {
-  return withIntranet(async (client) => parseIdentity((await client.getPage('/')).html));
+  return withIntranet(async (client) => parseIdentity((await client.getPage(ALLOWED_PAGES.accueil)).html));
+}
+
+export interface ConnexionIntranet {
+  groupe: string | null;
+  utilisateur: string | null;
+  /** #185 — Chemin de chaque page de la liste blanche, comparé au menu de l'accueil. */
+  pages: RelevePage[];
+}
+
+/** Identité et relevé des chemins, lus dans l'accueil. */
+async function lireAccueil(client: IntranetClient): Promise<ConnexionIntranet> {
+  const accueil = await client.getPage(ALLOWED_PAGES.accueil);
+  return { ...parseIdentity(accueil.html), pages: releverPages(liensAccueil(accueil.html)) };
 }
 
 /**
@@ -214,14 +315,12 @@ export async function checkIntranetSession(): Promise<{ groupe: string | null; u
  * - `code` : termine la connexion arrêtée sur la demande de double authentification ;
  * - rien : session gardée, sinon connexion avec les identifiants SGDF.
  */
-export async function connecterIntranet(
-  opts: { code?: string; cookie?: string } = {},
-): Promise<{ groupe: string | null; utilisateur: string | null }> {
+export async function connecterIntranet(opts: { code?: string; cookie?: string } = {}): Promise<ConnexionIntranet> {
   if (opts.cookie) {
     const cookie = opts.cookie.trim().replace(/^cookie:\s*/i, '');
-    let id: { groupe: string | null; utilisateur: string | null };
+    let id: ConnexionIntranet;
     try {
-      id = parseIdentity((await new IntranetClient(cookie).getPage('/')).html);
+      id = await lireAccueil(new IntranetClient(cookie));
     } catch (err) {
       if (!(err instanceof IntranetSessionExpiredError)) throw err;
       throw new IntranetLoginError(
@@ -236,5 +335,5 @@ export async function connecterIntranet(
     const result = await resumeIntranetLogin(opts.code);
     await writeStoredSession({ cookieHeader: result.cookieHeader, capturedAt: result.capturedAt });
   }
-  return checkIntranetSession();
+  return withIntranet(lireAccueil);
 }

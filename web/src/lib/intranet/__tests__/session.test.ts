@@ -69,6 +69,21 @@ describe('tool intranet_connexion', () => {
     expect(res.isError).toBeUndefined();
   });
 
+  it("#185 — lit l'accueil à /Accueil.aspx et rend le relevé des chemins d'après son menu", async () => {
+    const menu = `${HOME.replace('</html>', '')}<a href="/Specialisation/Sgdf/FluxFinanciers/ExtractionPaiements.aspx">x</a></html>`;
+    const fetchSpy = vi.fn(async () => new Response(menu));
+    vi.stubGlobal('fetch', fetchSpy);
+    const res = (await tool().handler()) as { content: { text: string }[] };
+    const json = JSON.parse(res.content[0].text);
+    expect((fetchSpy.mock.calls[0] as unknown as [URL])[0].pathname).toBe('/Accueil.aspx');
+    expect(json.pages).toContainEqual({
+      page: 'extractionPaiements',
+      chemin: '/Comptabilite/ExtractionPaiements.aspx',
+      statut: 'a_corriger',
+      chemins_menu: ['/Specialisation/Sgdf/FluxFinanciers/ExtractionPaiements.aspx'],
+    });
+  });
+
   it('renvoie une erreur claire sans identifiants', async () => {
     creds.mockResolvedValue(null);
     const res = (await tool().handler()) as { content: { text: string }[]; isError?: boolean };

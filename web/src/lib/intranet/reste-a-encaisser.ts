@@ -4,6 +4,7 @@
 
 import * as cheerio from 'cheerio';
 import { withIntranet, type IntranetClient, type IntranetPage } from './client';
+import { ALLOWED_PAGES } from './guard';
 
 export interface LigneFamille {
   famille: string;
@@ -129,7 +130,7 @@ export async function filtrerPage(
 
 export async function resteAEncaisser(saison: string): Promise<ResteAEncaisser> {
   return withIntranet(async (client) => {
-    const page = await client.getPage('/Comptabilite/SyntheseJournauxFamille.aspx');
+    const page = await client.getPage(ALLOWED_PAGES.syntheseJournauxFamille);
     const filtree = await filtrerPage(client, page, saison);
     const familles = parseSyntheseJournauxFamille(filtree.html);
     return { saison, familles, totalDuCents: totalDuCents(familles) };
