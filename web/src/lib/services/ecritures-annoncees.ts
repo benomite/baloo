@@ -30,6 +30,9 @@ export interface BrouillonAnnonceInput {
   numero_piece?: string | null;
   notes?: string | null;
   justif_attendu?: boolean;
+  // Catégorie / structure tiers Comptaweb (#189), libellé d'option.
+  tiers_categ?: string | null;
+  tiers_structure?: string | null;
 }
 
 export async function createBrouillonAnnonce(
@@ -83,6 +86,15 @@ export async function createBrouillonAnnonce(
       now,
       now,
     );
+  // Tiers choisi (#189) : posé seulement s'il est donné, pour ne pas exiger
+  // les colonnes d'une table pas encore migrée.
+  const tiersCateg = input.tiers_categ?.trim() || null;
+  const tiersStructure = input.tiers_structure?.trim() || null;
+  if (tiersCateg || tiersStructure) {
+    await db
+      .prepare('UPDATE ecritures SET tiers_categ = ?, tiers_structure = ? WHERE id = ? AND group_id = ?')
+      .run(tiersCateg, tiersStructure, id, groupId);
+  }
   const created = await db.prepare('SELECT * FROM ecritures WHERE id = ?').get<Ecriture>(id);
   if (!created) throw new Error(`Brouillon ${id} introuvable après création.`);
   return created;

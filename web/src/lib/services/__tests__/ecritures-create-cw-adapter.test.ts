@@ -277,6 +277,50 @@ describe('buildCwInputFromPayload', () => {
   });
 });
 
+// #189 — Catégorie tiers : le choix porté par le payload part tel quel (par
+// libellé, résolu dans le formulaire Comptaweb du jour) ; sans choix, le
+// défaut historique « Autre : pas structure SGDF » (id 10).
+describe('buildCwInputFromPayload — catégorie tiers (#189)', () => {
+  const payload = {
+    ...VALID_PAYLOAD,
+    mode_paiement_id: 'MODE-CB',
+    ventilations: [{ amount_cents: 4250, category_id: 'CAT-INT', unite_id: 'UNI-A', activite_id: 'ACT-1' }],
+  };
+
+  it('envoie le tiers choisi (catégorie et structure)', async () => {
+    const input = await buildCwInputFromPayload(
+      { ...payload, tiers_categ: 'Boutique (scoutik)', tiers_structure: 'Boutique nationale' },
+      fakeDeps,
+    );
+    expect(input.tiersCategLabel).toBe('Boutique (scoutik)');
+    expect(input.tiersStructureLabel).toBe('Boutique nationale');
+  });
+
+  it('sans choix : défaut actuel, id 10 sans libellé', async () => {
+    for (const p of [payload, { ...payload, tiers_categ: null }, { ...payload, tiers_categ: '  ' }]) {
+      const input = await buildCwInputFromPayload(p, fakeDeps);
+      expect(input.tiersCategId).toBe('10');
+      expect(input.tiersStructureId).toBe('');
+      expect(input.tiersCategLabel).toBeUndefined();
+      expect(input.tiersStructureLabel).toBeUndefined();
+    }
+  });
+
+  it('transfert interne : toujours « Mon groupe », le choix est ignoré', async () => {
+    const input = await buildCwInputFromPayload({
+      date_ecriture: '2026-10-03',
+      description: 'Dépôt espèces',
+      amount_cents: 5000,
+      type: 'transfert_interne',
+      mode_transfert: 'depot_especes',
+      tiers_categ: 'Boutique (scoutik)',
+      ventilations: [],
+    });
+    expect(input.tiersCategId).toBe('4');
+    expect(input.tiersCategLabel).toBeUndefined();
+  });
+});
+
 describe('defaultCwScraper', () => {
   it('propage les erreurs CW au caller', async () => {
     // On ne peut pas tester defaultCwScraper avec injection de createEcriture

@@ -34,6 +34,16 @@ describe('formulaire ASP.NET', () => {
     expect(body.get('ctl00$ddlType')).toBe('tous');
   });
 
+  it('#193 — poste un bouton image en .x / .y, comme un navigateur (sinon ASP.NET réaffiche la page)', () => {
+    const body = buildPostbackBody(parseAspNetForm(html), {
+      button: { name: 'ctl00$imgExportExcel', value: '', image: true },
+    });
+    expect(body.get('ctl00$imgExportExcel.x')).toBe('1');
+    expect(body.get('ctl00$imgExportExcel.y')).toBe('1');
+    expect(body.has('ctl00$imgExportExcel')).toBe(false);
+    expect(body.get('__VIEWSTATE')).toBe('VS-ABC');
+  });
+
   it('envoie le bouton d’export et les champs cachés dans la requête réelle', async () => {
     const fetchSpy = vi.fn(async () => new Response('a;b\n1;2', { headers: { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="x.csv"' } }));
     vi.stubGlobal('fetch', fetchSpy);

@@ -49,6 +49,7 @@ const ECRITURES_DDL = `
     ligne_bancaire_id INTEGER,
     ligne_bancaire_sous_index INTEGER,
     comptaweb_ecriture_id INTEGER,
+    ventilation_group_id TEXT,
     notes TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
@@ -900,5 +901,122 @@ describe('runSyncCycle — import des transferts hors résultat (Echelon Nationa
     expect(res.status).toBe('ok');
     const n = await db.prepare("SELECT COUNT(*) AS n FROM ecritures WHERE comptaweb_ecriture_id = 2303515").get<{ n: number }>();
     expect(n?.n).toBe(0); // pas importée par cette passe
+  });
+});
+
+// ============================================================
+// #192 — sens, ambiguïté et groupes de ventilation dans le sync_run
+// ============================================================
+
+describe('runSyncCycle — jamais de lien hors sens ni de choix entre candidats (#192)', () => {
+  let db: DbWrapper;
+  beforeEach(async () => { ({ db } = await setupDb()); });
+
+  async function brouillon(
+    id: string,
+    type: 'depense' | 'recette',
+    amount: number,
+    date = '2026-06-01',
+    vg: string | null = null,
+  ) {
+    await insertEcriture(db, { id, status: 'draft', type, amount_cents: amount, date_ecriture: date, description: `VIR ${id}` });
+    if (vg) await db.prepare('UPDATE ecritures SET ventilation_group_id = ? WHERE id = ?').run(vg, id);
+  }
+
+  async function lire(id: string) {
+    return db.prepare(
+      'SELECT status, comptaweb_ecriture_id, category_id, ventilation_group_id FROM ecritures WHERE id = ?',
+    ).get<{ status: string; comptaweb_ecriture_id: number | null; category_id: string | null; ventilation_group_id: string | null }>(id);
+  }
+
+  it('dépense du national (montant lu sans signe) + crédit bancaire de même montant et même date → pas de lien', async () => {
+    await brouillon('ECR-CREDIT', 'recette', 15900);
+    const res = await runSyncCycle(db, 'g1', mockOpts({
+      ecritures: [],
+      scanDrafts: async () => ({
+        crees: 0, existants: 0, supprimes: 0,
+        ecrituresComptables: [{
+          id: 2403659, dateEcriture: '2026-06-01', type: 'Dépense',
+          intitule: 'Regroupement de 2 prélèvements nationaux du 01/06/2026 pour la structure',
+          devise: 'EUR', montantCentimes: 15900, numeroPiece: '', modeTransaction: 'Prélèvement', tiers: 'Echelon National',
+        }],
+      }),
+      force: true,
+    }));
+
+    expect(res.status).toBe('ok');
+    expect(await lire('ECR-CREDIT')).toMatchObject({ status: 'draft', comptaweb_ecriture_id: null, category_id: null });
+    const nat = await db.prepare(
+      'SELECT type, status FROM ecritures WHERE comptaweb_ecriture_id = 2403659',
+    ).get<{ type: string; status: string }>();
+    expect(nat).toEqual({ type: 'depense', status: 'mirror' });
+  });
+
+  it('deux crédits candidats de même montant et même date → aucun choisi automatiquement', async () => {
+    await brouillon('ECR-C1', 'recette', 10000);
+    await brouillon('ECR-C2', 'recette', 10000);
+    // Écriture CW de 159 € ventilée 100 + 59 : aucun brouillon n'a le total,
+    // mais les deux virements de 100 € ont le montant d'une ventilation.
+    const res = await runSyncCycle(db, 'g1', mockOpts({
+      ecritures: [makeRow({ id: 3000001, numeroPiece: '', type: 'recette', montantCentimes: 15900, dateEcriture: '2026-06-01' })],
+      scrapeDetail: async () => ({ ventilations: [
+        { montantCents: 10000, nature: null, activite: null, brancheprojet: null },
+        { montantCents: 5900, nature: null, activite: null, brancheprojet: null },
+      ] }),
+      force: true,
+    }));
+
+    expect(res.status).toBe('ok');
+    // Si ce test rougit : l'un est devenu miroir et l'autre `agrege_remplace`
+    // (« doublon ») — `loadVentCandidates` doit écarter des brouillons qui
+    // représentent plusieurs mouvements bancaires.
+    expect(await lire('ECR-C1')).toMatchObject({ status: 'draft', comptaweb_ecriture_id: null });
+    expect(await lire('ECR-C2')).toMatchObject({ status: 'draft', comptaweb_ecriture_id: null });
+  });
+
+  it('dépense CW du journal + crédit de même montant, même date et même pièce → pas de lien', async () => {
+    await brouillon('ECR-CREDIT', 'recette', 15900);
+    await db.prepare("UPDATE ecritures SET numero_piece = 'NAT-06' WHERE id = 'ECR-CREDIT'").run();
+    await runSyncCycle(db, 'g1', mockOpts({
+      ecritures: [makeRow({ id: 3000002, numeroPiece: 'NAT-06', type: 'depense', montantCentimes: 15900, dateEcriture: '2026-06-01' })],
+      force: true,
+    }));
+    expect(await lire('ECR-CREDIT')).toMatchObject({ status: 'draft', comptaweb_ecriture_id: null });
+  });
+
+  it("une ligne de brouillon ventilé n'est ni promue ni absorbée seule : le groupe reste intact", async () => {
+    // Adhésion de 159 € ventilée 100 + 59 ; CW a une écriture de 100 € le même jour.
+    await brouillon('ECR-V1', 'recette', 10000, '2026-06-01', 'vg_adh');
+    await brouillon('ECR-V2', 'recette', 5900, '2026-06-01', 'vg_adh');
+    const res = await runSyncCycle(db, 'g1', mockOpts({
+      ecritures: [makeRow({ id: 3000003, numeroPiece: '', type: 'recette', montantCentimes: 10000, dateEcriture: '2026-06-01' })],
+      force: true,
+    }));
+
+    expect(res.status).toBe('ok');
+    expect(res.promoted_to_mirror).toBe(0);
+    for (const id of ['ECR-V1', 'ECR-V2']) {
+      expect(await lire(id)).toMatchObject({ status: 'draft', comptaweb_ecriture_id: null, ventilation_group_id: 'vg_adh' });
+    }
+    const n = await db.prepare(
+      "SELECT COUNT(*) AS n FROM ecritures WHERE status <> 'draft' AND ventilation_group_id = 'vg_adh'",
+    ).get<{ n: number }>();
+    expect(n?.n).toBe(0);
+  });
+
+  it("un brouillon ventilé dont le groupe a le montant de l'écriture CW est absorbé en entier", async () => {
+    await brouillon('ECR-V1', 'recette', 10000, '2026-06-01', 'vg_adh');
+    await brouillon('ECR-V2', 'recette', 5900, '2026-06-01', 'vg_adh');
+    await runSyncCycle(db, 'g1', mockOpts({
+      ecritures: [makeRow({ id: 3000004, numeroPiece: '', type: 'recette', montantCentimes: 15900, dateEcriture: '2026-06-01' })],
+      scrapeDetail: async () => ({ ventilations: [
+        { montantCents: 10000, nature: null, activite: null, brancheprojet: null },
+        { montantCents: 5900, nature: null, activite: null, brancheprojet: null },
+      ] }),
+      force: true,
+    }));
+    for (const id of ['ECR-V1', 'ECR-V2']) {
+      expect(await lire(id)).toMatchObject({ status: 'mirror', comptaweb_ecriture_id: 3000004 });
+    }
   });
 });

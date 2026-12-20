@@ -106,6 +106,51 @@ export function resolveSelectsEcriture(
   return { depenserecette: type.value, modetransaction: mode.value, caisse };
 }
 
+export interface TiersEcriture {
+  tierscateg: string;
+  tiersstructure: string;
+}
+
+function optionsDisponibles(options: RefOption[]): string {
+  const labels = options.filter((o) => o.value !== '').map((o) => `« ${o.label} »`);
+  return labels.length ? labels.join(', ') : 'aucune';
+}
+
+// Catégorie et structure tiers (#189). Un libellé demandé est cherché dans les
+// options du formulaire du jour (casse, accents et espaces indifférents) ;
+// introuvable, l'erreur liste les options pour que le trésorier corrige le
+// brouillon. Sans libellé : les ids de l'input (défaut historique).
+export function resolveTiers(
+  input: CreateEcritureInput,
+  refs: Pick<ReferentielsCreerEcriture, 'tierscateg' | 'tiersstructure'>,
+): TiersEcriture {
+  const find = (options: RefOption[], label: string) =>
+    options.find((o) => o.value !== '' && normaliseLabel(o.label) === normaliseLabel(label));
+  let tierscateg = input.tiersCategId;
+  if (input.tiersCategLabel) {
+    const o = find(refs.tierscateg, input.tiersCategLabel);
+    if (!o) {
+      throw new Error(
+        `Catégorie tiers « ${input.tiersCategLabel} » introuvable dans le formulaire Comptaweb. ` +
+          `Options disponibles : ${optionsDisponibles(refs.tierscateg)}.`,
+      );
+    }
+    tierscateg = o.value;
+  }
+  let tiersstructure = input.tiersStructureId;
+  if (input.tiersStructureLabel) {
+    const o = find(refs.tiersstructure, input.tiersStructureLabel);
+    if (!o) {
+      throw new Error(
+        `Structure tiers « ${input.tiersStructureLabel} » introuvable dans le formulaire Comptaweb. ` +
+          `Options disponibles : ${optionsDisponibles(refs.tiersstructure)}.`,
+      );
+    }
+    tiersstructure = o.value;
+  }
+  return { tierscateg, tiersstructure };
+}
+
 export interface ComptesTransfert {
   comptebancaire: string;
   comptebancaire2: string;
@@ -135,6 +180,7 @@ function buildPostBody(
   csrfToken: string,
   deviseEurId: string,
   selects: SelectsEcriture,
+  tiers: TiersEcriture,
 ): URLSearchParams {
   const body = new URLSearchParams();
   body.set('ecriturecomptable[_token]', csrfToken);
@@ -157,8 +203,8 @@ function buildPostBody(
   body.set('ecriturecomptable[carteprocurement]', input.carteprocurementId ?? '');
   body.set('ecriturecomptable[caisse]', comptes.caisse);
   body.set('ecriturecomptable[caisse2]', comptes.caisse2);
-  body.set('ecriturecomptable[tierscateg]', input.tiersCategId);
-  body.set('ecriturecomptable[tiersstructure]', input.tiersStructureId);
+  body.set('ecriturecomptable[tierscateg]', tiers.tierscateg);
+  body.set('ecriturecomptable[tiersstructure]', tiers.tiersstructure);
   input.ventilations.forEach((v, i) => {
     const m = normaliseMontant(v.montant);
     body.set(`ecriturecomptable[ecriturecomptabledetails][${i}][montant]`, m);
@@ -202,7 +248,13 @@ export async function createEcriture(
   const refs = await fetchReferentielsCreer(config);
   const deviseEur = refs.devise.find((o) => /^euro$/i.test(o.label));
   if (!deviseEur) throw new Error('Devise EUR introuvable dans les référentiels.');
-  const body = buildPostBody(input, refs.csrfToken, deviseEur.value, resolveSelectsEcriture(input, refs));
+  const body = buildPostBody(
+    input,
+    refs.csrfToken,
+    deviseEur.value,
+    resolveSelectsEcriture(input, refs),
+    resolveTiers(input, refs),
+  );
 
   if (dryRun) {
     return {

@@ -45,6 +45,7 @@ const ECRITURES_DDL = `
     ligne_bancaire_id INTEGER,
     ligne_bancaire_sous_index INTEGER,
     comptaweb_ecriture_id INTEGER,
+    ventilation_group_id TEXT,
     notes TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))

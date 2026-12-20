@@ -6,6 +6,7 @@ import * as cheerio from 'cheerio';
 import { withIntranet, type IntranetClient, type IntranetPage } from './client';
 import { ALLOWED_PAGES } from './guard';
 import { parseMontantCents } from './reste-a-encaisser';
+import { SaisonAbsenteError, trouverOptionSaison } from './filtres';
 
 export interface LigneRecette {
   libelle: string;
@@ -75,21 +76,10 @@ export async function filtrerSaison(
 ): Promise<IntranetPage> {
   if (!page.form) throw new Error('Page sans formulaire : filtres inapplicables.');
   const $ = cheerio.load(page.html);
-  const values: Record<string, string> = {};
-  let select: string | null = null;
-  $('select').each((_, el) => {
-    const name = $(el).attr('name');
-    if (!name || select) return;
-    const opt = $(el)
-      .find('option')
-      .toArray()
-      .find((o) => norm($(o).text()).includes(norm(saison)) || $(o).attr('value') === saison);
-    if (opt) {
-      select = name;
-      values[name] = $(opt).attr('value') ?? $(opt).text();
-    }
-  });
-  if (!select) throw new Error(`Saison « ${saison} » absente des filtres de la page.`);
+  const option = trouverOptionSaison(page.html, saison);
+  if (!option) throw new SaisonAbsenteError(saison, page.html);
+  const select = option.select;
+  const values: Record<string, string> = { [select]: option.value };
   const bouton = $('input[type="submit"], button[type="submit"]')
     .toArray()
     .map((el) => ({ name: $(el).attr('name') ?? '', value: $(el).attr('value') ?? $(el).text() }))

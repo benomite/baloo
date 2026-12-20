@@ -10,7 +10,8 @@ import type { VentilationInput } from './ecritures-create';
 import { uniteScopeSql } from '../scope';
 
 export type VentilateReason =
-  | 'not_found' | 'not_draft' | 'in_cw' | 'sum_mismatch' | 'incomplete' | 'child_has_attachments';
+  | 'not_found' | 'not_draft' | 'in_cw' | 'sum_mismatch' | 'incomplete' | 'child_has_attachments'
+  | 'member_not_draft';
 
 // Messages métier d'un refus de ventilation. Partagés par la route API
 // (`/api/ecritures/[id]/ventilations`) et le tool MCP `ventiler_ecriture`
@@ -23,6 +24,9 @@ export const VENTILATE_MESSAGES: Record<VentilateReason, string> = {
   sum_mismatch: 'La somme des détails doit être égale au total.',
   incomplete: 'Chaque détail doit avoir un montant non nul.',
   child_has_attachments: "Une ligne à retirer porte une pièce jointe — détachez-la d'abord.",
+  member_not_draft:
+    "Une ligne du groupe n'est pas un brouillon (écriture validée ou remplacée) : sortez-la d'abord du groupe " +
+    '(outil MCP sortir_du_groupe_ventilation), puis refaites la ventilation.',
 };
 
 export interface VentilateDraftResult {
@@ -100,7 +104,7 @@ export async function ventilateDraft(
           const mapped: VentilateReason =
             del.reason === 'has_attachments' ? 'child_has_attachments'
             : del.reason === 'not_found' ? 'not_found'
-            : 'not_draft';
+            : 'member_not_draft';
           throw new VentilateError(mapped);
         }
       }
@@ -138,4 +142,93 @@ export async function ventilateDraft(
   }
 
   return { ok: true, ventilation_group_id: newVg, ids };
+}
+
+// ─── Sortir une ligne d'un groupe de ventilation (#192) ─────────────────────
+//
+// Une écriture qui n'est PLUS un brouillon (miroir Comptaweb, agrégat remplacé,
+// supprimée…) n'a pas sa place dans le groupe de ventilation d'un brouillon :
+// le groupe ne peut plus être refait (`ventilateDraft` refuse de retirer une
+// ligne qui n'est pas un brouillon) ni envoyé proprement. Cas réel : la sync
+// avait promu une ligne d'un brouillon d'adhésion en miroir d'une écriture du
+// national. Ce chemin la détache du groupe, et de la ligne bancaire qu'elle
+// partageait avec lui — elle ne la représente pas. Rien n'est supprimé.
+
+export type SortirGroupeReason = 'not_found' | 'not_in_group' | 'is_draft' | 'group_in_cw';
+
+export const SORTIR_GROUPE_MESSAGES: Record<SortirGroupeReason, string> = {
+  not_found: 'Écriture introuvable.',
+  not_in_group: "Cette écriture n'appartient à aucun groupe de ventilation.",
+  is_draft:
+    "Cette ligne est un brouillon du découpage : pour la retirer ou changer les montants, refaites la ventilation (ventiler_ecriture).",
+  group_in_cw:
+    "Aucun brouillon dans ce groupe : c'est une ventilation déjà dans Comptaweb, elle se corrige dans Comptaweb.",
+};
+
+export interface SortirGroupeResult {
+  ok: boolean;
+  reason?: SortirGroupeReason;
+  /** Groupe quitté. */
+  ventilation_group_id?: string;
+  /** Lignes restées dans le groupe (vide si le groupe a été dissous). */
+  restants?: string[];
+  /** Somme des lignes restantes, à comparer au montant de la ligne bancaire. */
+  total_restant_cents?: number;
+  /** Ligne bancaire dont l'écriture a été détachée (null si elle n'en portait pas). */
+  ligne_bancaire_detachee?: number | null;
+}
+
+export async function sortirDuGroupeVentilation(
+  ctx: EcritureContext,
+  ecritureId: string,
+  db: DbWrapper = getDb(),
+): Promise<SortirGroupeResult> {
+  const conditions = ['id = ?', 'group_id = ?'];
+  const values: unknown[] = [ecritureId, ctx.groupId];
+  const scope = uniteScopeSql(ctx.scopeUniteIds ?? [], 'unite_id');
+  if (scope.sql) { conditions.push(scope.sql); values.push(...scope.params); }
+  const ligne = await db.prepare(
+    `SELECT id, status, comptaweb_ecriture_id, ventilation_group_id, ligne_bancaire_id
+       FROM ecritures WHERE ${conditions.join(' AND ')}`,
+  ).get<{
+    id: string; status: string; comptaweb_ecriture_id: number | null;
+    ventilation_group_id: string | null; ligne_bancaire_id: number | null;
+  }>(...values);
+  if (!ligne) return { ok: false, reason: 'not_found' };
+  const vg = ligne.ventilation_group_id;
+  if (!vg) return { ok: false, reason: 'not_in_group' };
+  if (ligne.status === 'draft' && ligne.comptaweb_ecriture_id === null) return { ok: false, reason: 'is_draft' };
+
+  const autres = await db.prepare(
+    `SELECT id, status, comptaweb_ecriture_id, amount_cents FROM ecritures
+      WHERE group_id = ? AND ventilation_group_id = ? AND id <> ? ORDER BY id`,
+  ).all<{ id: string; status: string; comptaweb_ecriture_id: number | null; amount_cents: number }>(
+    ctx.groupId, vg, ligne.id,
+  );
+  const brouillons = autres.filter((a) => a.status === 'draft' && a.comptaweb_ecriture_id === null);
+  if (brouillons.length === 0) return { ok: false, reason: 'group_in_cw' };
+
+  const now = currentTimestamp();
+  await db.transaction(async (tx) => {
+    await tx.prepare(
+      `UPDATE ecritures
+          SET ventilation_group_id = NULL, ligne_bancaire_id = NULL, ligne_bancaire_sous_index = NULL,
+              updated_at = ?
+        WHERE id = ? AND group_id = ?`,
+    ).run(now, ligne.id, ctx.groupId);
+    // Un groupe d'une seule ligne n'est plus une ventilation.
+    if (autres.length === 1) {
+      await tx.prepare(
+        `UPDATE ecritures SET ventilation_group_id = NULL, updated_at = ? WHERE id = ? AND group_id = ?`,
+      ).run(now, autres[0].id, ctx.groupId);
+    }
+  });
+
+  return {
+    ok: true,
+    ventilation_group_id: vg,
+    restants: autres.length === 1 ? [] : autres.map((a) => a.id),
+    total_restant_cents: autres.reduce((s, a) => s + a.amount_cents, 0),
+    ligne_bancaire_detachee: ligne.ligne_bancaire_id,
+  };
 }

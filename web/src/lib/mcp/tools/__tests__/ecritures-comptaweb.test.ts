@@ -64,7 +64,7 @@ async function setup(): Promise<void> {
       justif_attendu INTEGER NOT NULL DEFAULT 1, comptaweb_synced INTEGER NOT NULL DEFAULT 0,
       ligne_bancaire_id INTEGER, ligne_bancaire_sous_index INTEGER, comptaweb_ecriture_id INTEGER,
       ventilation_group_id TEXT, libelle_origine TEXT, fusionne_dans_id TEXT,
-      attend_ligne_bancaire INTEGER, notes TEXT,
+      attend_ligne_bancaire INTEGER, tiers_categ TEXT, tiers_structure TEXT, notes TEXT,
       created_at TEXT NOT NULL DEFAULT '2026-10-01T00:00:00Z',
       updated_at TEXT NOT NULL DEFAULT '2026-10-01T00:00:00Z'
     );
@@ -391,5 +391,126 @@ describe('#70 — brouillon créé par le MCP avant sa ligne bancaire', () => {
     expect(await ecritures()).toEqual([
       expect.objectContaining({ id: ecriture.id, status: 'mirror', comptaweb_ecriture_id: 1000, ligne_bancaire_id: 602 }),
     ]);
+  });
+});
+
+// #189 — Catégorie tiers : choisie sur le brouillon (update_ecriture,
+// create_brouillon_ecriture), sinon proposée d'après le libellé bancaire,
+// sinon « Autre : pas structure SGDF » ; l'aperçu la montre avant l'envoi et
+// elle part telle quelle à Comptaweb.
+describe('#189 — catégorie tiers envoyée à Comptaweb', () => {
+  let tools: Record<string, CapturedTool>;
+  beforeEach(async () => {
+    await setup();
+    cw.createEcriture.mockReset();
+    cw.createEcriture.mockImplementation(async (_cfg: unknown, _input: unknown, opts: { dryRun?: boolean }) =>
+      opts.dryRun === false ? { dryRun: false, ecritureId: 999, warnings: [] } : { dryRun: true, warnings: [] },
+    );
+    tools = captureTools(registerAllTools, { groupId: G });
+  });
+
+  type Tiers = { categorie: string; structure: string | null; source: string; raison?: string };
+  const tiersDe = (r: Push) => (r.apercu as unknown as { tiers: Tiers }).tiers;
+  // Input passé à Comptaweb lors du dernier appel (aperçu ou envoi).
+  const dernierInput = () =>
+    cw.createEcriture.mock.calls.at(-1)?.[1] as { tiersCategId: string; tiersCategLabel?: string; tiersStructureLabel?: string };
+
+  async function envoyer(id = 'ECR-2026-050') {
+    const apercu = await appel(tools.push_brouillon_comptaweb, { ecriture_id: id });
+    const envoi = await appel(tools.push_brouillon_comptaweb, { ecriture_id: id, dry_run: false, confirmation: apercu.r.confirmation });
+    return { apercu, envoi };
+  }
+
+  it('libellé inconnu, rien de choisi : défaut actuel, montré dans l’aperçu', async () => {
+    await brouillonBancaire();
+    const { apercu, envoi } = await envoyer();
+    expect(tiersDe(apercu.r)).toEqual({ categorie: 'Autre : pas structure SGDF', structure: null, source: 'defaut' });
+    expect(envoi.r.ok).toBe(true);
+    expect(dernierInput().tiersCategId).toBe('10');
+    expect(dernierInput().tiersCategLabel).toBeUndefined();
+  });
+
+  it('prélèvement SGDF : Echelon National proposé d’après le libellé, et envoyé', async () => {
+    await brouillonBancaire();
+    await testDb
+      .prepare("UPDATE ecritures SET libelle_origine = 'PRLV SEPA/SCOUTS ET GUIDES DE F ECH/021026' WHERE id = 'ECR-2026-050'")
+      .run();
+    const { apercu, envoi } = await envoyer();
+    expect(tiersDe(apercu.r)).toMatchObject({ categorie: 'Echelon National', source: 'propose', raison: expect.any(String) });
+    expect(envoi.r.ok).toBe(true);
+    expect(dernierInput().tiersCategLabel).toBe('Echelon National');
+  });
+
+  it('update_ecriture : le tiers choisi l’emporte, apparaît dans l’aperçu et part à Comptaweb', async () => {
+    await brouillonBancaire();
+    await testDb.prepare("UPDATE ecritures SET libelle_origine = 'PRLV COTISATIONS SGDF' WHERE id = 'ECR-2026-050'").run();
+    const avant = await appel(tools.push_brouillon_comptaweb, { ecriture_id: 'ECR-2026-050' });
+
+    const maj = parseToolResult(
+      await tools.update_ecriture.handler({ id: 'ECR-2026-050', tiers_categ: 'Groupe de mon territoire', tiers_structure: 'Groupe Saint-Exupéry' }),
+    ) as { applied: string[]; ecriture: { tiers_categ: string; tiers_structure: string } };
+    expect(maj.applied).toEqual(expect.arrayContaining(['tiers_categ', 'tiers_structure']));
+    expect(maj.ecriture).toMatchObject({ tiers_categ: 'Groupe de mon territoire', tiers_structure: 'Groupe Saint-Exupéry' });
+
+    // Le jeton de l'aperçu d'avant ne vaut plus : le tiers a changé.
+    const perime = await appel(tools.push_brouillon_comptaweb, {
+      ecriture_id: 'ECR-2026-050', dry_run: false, confirmation: avant.r.confirmation,
+    });
+    expect(perime.r.message).toMatch(/a changé depuis l'aperçu/);
+
+    const { apercu, envoi } = await envoyer();
+    expect(tiersDe(apercu.r)).toEqual({ categorie: 'Groupe de mon territoire', structure: 'Groupe Saint-Exupéry', source: 'choisi' });
+    expect(envoi.r.ok).toBe(true);
+    expect(dernierInput()).toMatchObject({ tiersCategLabel: 'Groupe de mon territoire', tiersStructureLabel: 'Groupe Saint-Exupéry' });
+
+    // Chaîne vide : retour à la proposition d'après le libellé.
+    await testDb.prepare("UPDATE ecritures SET status = 'draft', comptaweb_ecriture_id = NULL WHERE id = 'ECR-2026-050'").run();
+    await tools.update_ecriture.handler({ id: 'ECR-2026-050', tiers_categ: '', tiers_structure: '' });
+    const retour = await appel(tools.push_brouillon_comptaweb, { ecriture_id: 'ECR-2026-050' });
+    expect(tiersDe(retour.r)).toMatchObject({ categorie: 'Echelon National', source: 'propose' });
+  });
+
+  it('update_ecriture : tiers figé une fois l’écriture dans Comptaweb', async () => {
+    await brouillonBancaire();
+    await testDb.prepare("UPDATE ecritures SET status = 'mirror', comptaweb_ecriture_id = 7 WHERE id = 'ECR-2026-050'").run();
+    const raw = (await tools.update_ecriture.handler({ id: 'ECR-2026-050', tiers_categ: 'Mon territoire' })) as { isError?: boolean };
+    expect(raw.isError).toBe(true);
+    const row = await testDb.prepare("SELECT tiers_categ FROM ecritures WHERE id = 'ECR-2026-050'").get();
+    expect(row).toEqual({ tiers_categ: null });
+  });
+
+  it('create_brouillon_ecriture : le tiers choisi est gardé et envoyé', async () => {
+    const created = parseToolResult(
+      await tools.create_brouillon_ecriture.handler({
+        date_ecriture: '2026-10-12',
+        description: 'Foulards et insignes',
+        montant: '42,50',
+        type: 'depense',
+        category_id: 'cat-cotis',
+        unite_id: 'u-lj',
+        activite_id: 'act-annee',
+        mode_paiement_id: 'mp-vir',
+        tiers_categ: 'Boutique (scoutik)',
+      }),
+    ) as { ok: boolean; ecriture: { id: string; tiers_categ: string | null } };
+    expect(created.ok).toBe(true);
+    expect(created.ecriture.tiers_categ).toBe('Boutique (scoutik)');
+
+    const { apercu } = await envoyer(created.ecriture.id);
+    expect(tiersDe(apercu.r)).toMatchObject({ categorie: 'Boutique (scoutik)', source: 'choisi' });
+    expect(dernierInput().tiersCategLabel).toBe('Boutique (scoutik)');
+  });
+
+  it('tiers introuvable dans Comptaweb : l’aperçu le dit et dit comment corriger', async () => {
+    await brouillonBancaire();
+    await tools.update_ecriture.handler({ id: 'ECR-2026-050', tiers_categ: 'Boutique' });
+    cw.createEcriture.mockImplementation(async () => {
+      throw new Error('Catégorie tiers « Boutique » introuvable dans le formulaire Comptaweb. Options disponibles : « Boutique (Scoutik) ».');
+    });
+    const { r, isError } = await appel(tools.push_brouillon_comptaweb, { ecriture_id: 'ECR-2026-050' });
+    expect(isError).toBe(true);
+    expect(r.confirmation).toBeUndefined();
+    expect(r.message).toMatch(/Boutique \(Scoutik\)/);
+    expect(r.message).toMatch(/update_ecriture\(tiers_categ/);
   });
 });

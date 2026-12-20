@@ -16,7 +16,7 @@ vi.mock('../../ids', () => ({
   currentTimestamp: () => '2026-07-13T10:00:00Z',
 }));
 
-import { ventilateDraft } from '../ecritures-ventilate';
+import { ventilateDraft, sortirDuGroupeVentilation } from '../ecritures-ventilate';
 
 // NB (écart d'environnement documenté, cf. task-2-brief.md) : 'file::memory:'
 // nu ne survit pas à l'ouverture d'une transaction libsql — `db.transaction`
@@ -159,5 +159,90 @@ describe('ventilateDraft', () => {
     expect(res).toMatchObject({ ok: false, reason: 'child_has_attachments' });
     const n = await testDb.prepare("SELECT COUNT(*) n FROM ecritures WHERE group_id='g1'").get<{ n: number }>();
     expect(n?.n).toBe(2); // rollback : rien supprimé
+  });
+});
+
+// #192 — une écriture qui n'est plus un brouillon, coincée dans le groupe de
+// ventilation d'un brouillon (cas réel : une ligne d'adhésion promue en miroir
+// d'une écriture du national), doit pouvoir en sortir.
+describe('sortirDuGroupeVentilation', () => {
+  beforeEach(async () => { testDb = await setup(); });
+
+  /** Groupe E1 (500, brouillon) + E2 (364) + E3 (200), E2 devenu miroir d'une écriture CW du national. */
+  async function groupeAvecMiroir(): Promise<void> {
+    await ventilateDraft({ groupId: 'g1' }, 'E1', [V(500, 'c-int'), V(364, 'c-pharma'), V(200, 'c-int')]);
+    const enfants = await testDb.prepare(
+      "SELECT id FROM ecritures WHERE group_id='g1' AND id != 'E1' ORDER BY amount_cents DESC",
+    ).all<{ id: string }>();
+    await testDb.prepare(
+      "UPDATE ecritures SET id = 'E2', status = 'mirror', comptaweb_ecriture_id = 2403659, category_id = 'cat-flux-structures' WHERE id = ?",
+    ).run(enfants[0].id);
+    await testDb.prepare("UPDATE ecritures SET id = 'E3' WHERE id = ?").run(enfants[1].id);
+  }
+
+  it("ventiler_ecriture refuse le groupe et dit qu'une ligne n'est pas un brouillon", async () => {
+    await groupeAvecMiroir();
+    const res = await ventilateDraft({ groupId: 'g1' }, 'E1', [V(1064, 'c-int')]);
+    expect(res).toMatchObject({ ok: false, reason: 'member_not_draft' });
+  });
+
+  it('sort le miroir du groupe et de la ligne bancaire, sans rien supprimer ni toucher à son lien CW', async () => {
+    await groupeAvecMiroir();
+    const res = await sortirDuGroupeVentilation({ groupId: 'g1' }, 'E2');
+
+    // E1 (500) + E3 (200) restent ; E2 (364) sort.
+    expect(res).toMatchObject({ ok: true, restants: ['E1', 'E3'], total_restant_cents: 700, ligne_bancaire_detachee: 999 });
+    const e2 = await testDb.prepare(
+      "SELECT status, comptaweb_ecriture_id, ventilation_group_id, ligne_bancaire_id, ligne_bancaire_sous_index FROM ecritures WHERE id = 'E2'",
+    ).get();
+    expect(e2).toEqual({
+      status: 'mirror', comptaweb_ecriture_id: 2403659,
+      ventilation_group_id: null, ligne_bancaire_id: null, ligne_bancaire_sous_index: null,
+    });
+    const reste = await testDb.prepare(
+      "SELECT id, ventilation_group_id, ligne_bancaire_id FROM ecritures WHERE id IN ('E1','E3') ORDER BY id",
+    ).all<{ id: string; ventilation_group_id: string | null; ligne_bancaire_id: number }>();
+    expect(reste[0].ventilation_group_id).toMatch(/^vg_/);
+    expect(reste[1].ventilation_group_id).toBe(reste[0].ventilation_group_id);
+    expect(reste.every((r) => r.ligne_bancaire_id === 999)).toBe(true);
+    const n = await testDb.prepare("SELECT COUNT(*) n FROM ecritures WHERE group_id='g1'").get<{ n: number }>();
+    expect(n?.n).toBe(3);
+  });
+
+  it('après la sortie, ventiler_ecriture refait le groupe', async () => {
+    await groupeAvecMiroir();
+    await sortirDuGroupeVentilation({ groupId: 'g1' }, 'E2');
+    const res = await ventilateDraft({ groupId: 'g1' }, 'E1', [V(700, 'c-int')]);
+    expect(res.ok).toBe(true);
+  });
+
+  it("un groupe réduit à une ligne redevient une écriture simple", async () => {
+    await ventilateDraft({ groupId: 'g1' }, 'E1', [V(700, 'c-int'), V(364, 'c-pharma')]);
+    const enfant = await testDb.prepare("SELECT id FROM ecritures WHERE group_id='g1' AND id != 'E1'").get<{ id: string }>();
+    await testDb.prepare("UPDATE ecritures SET status = 'agrege_remplace' WHERE id = ?").run(enfant!.id);
+
+    const res = await sortirDuGroupeVentilation({ groupId: 'g1' }, enfant!.id);
+
+    expect(res).toMatchObject({ ok: true, restants: [], total_restant_cents: 700 });
+    const e1 = await testDb.prepare("SELECT ventilation_group_id, status FROM ecritures WHERE id = 'E1'").get();
+    expect(e1).toEqual({ ventilation_group_id: null, status: 'draft' });
+  });
+
+  it('refuse une ligne encore brouillon : le découpage se refait avec ventiler_ecriture', async () => {
+    await ventilateDraft({ groupId: 'g1' }, 'E1', [V(700, 'c-int'), V(364, 'c-pharma')]);
+    const res = await sortirDuGroupeVentilation({ groupId: 'g1' }, 'E1');
+    expect(res).toMatchObject({ ok: false, reason: 'is_draft' });
+  });
+
+  it("refuse une écriture hors groupe, et un groupe sans brouillon (ventilation déjà dans Comptaweb)", async () => {
+    expect(await sortirDuGroupeVentilation({ groupId: 'g1' }, 'E1')).toMatchObject({ ok: false, reason: 'not_in_group' });
+    expect(await sortirDuGroupeVentilation({ groupId: 'g1' }, 'NOPE')).toMatchObject({ ok: false, reason: 'not_found' });
+
+    await ventilateDraft({ groupId: 'g1' }, 'E1', [V(700, 'c-int'), V(364, 'c-pharma')]);
+    await testDb.prepare("UPDATE ecritures SET status = 'mirror', comptaweb_ecriture_id = 77 WHERE group_id = 'g1'").run();
+    const res = await sortirDuGroupeVentilation({ groupId: 'g1' }, 'E1');
+    expect(res).toMatchObject({ ok: false, reason: 'group_in_cw' });
+    const vg = await testDb.prepare("SELECT COUNT(*) n FROM ecritures WHERE ventilation_group_id IS NOT NULL").get<{ n: number }>();
+    expect(vg?.n).toBe(2);
   });
 });
