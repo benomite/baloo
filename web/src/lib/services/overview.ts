@@ -2,6 +2,7 @@ import { getDb } from '../db';
 import { formatAmount } from '../format';
 import type { Repartition } from './repartitions';
 import { horsFusionnesSql } from './ecritures-status';
+import { getCotisationsSaison, type CotisationsSaison } from './cotisations-ecart';
 
 export interface OverviewContext {
   groupId: string;
@@ -120,6 +121,8 @@ export interface OverviewData {
   };
   dernierImport: { date: string; fichier: string } | null;
   exerciceFiltre: string | null;
+  /** #191 — cotisations de la saison : encaissé / prélevé / écart. */
+  cotisations: CotisationsSaison;
 }
 
 export async function getOverview(
@@ -261,6 +264,7 @@ export async function getOverview(
     },
     dernierImport: lastImport ?? null,
     exerciceFiltre: filters.exercice ?? null,
+    cotisations: await getCotisationsSaison(db, groupId, saison),
   };
 }
 
