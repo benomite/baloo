@@ -5,7 +5,8 @@
 import * as cheerio from 'cheerio';
 import { withIntranet, type IntranetClient, type IntranetPage } from './client';
 import { ALLOWED_PAGES } from './guard';
-import { SaisonAbsenteError, anneesSaison, trouverOptionSaison, valeursPeriode } from './filtres';
+import { SaisonAbsenteError, aUneListeDeSaison, anneesSaison, trouverOptionSaison, valeursPeriode } from './filtres';
+import { currentExercice } from '../services/overview';
 
 export interface LigneFamille {
   famille: string;
@@ -86,14 +87,16 @@ export function totalDuCents(lignes: LigneFamille[]): number {
 /**
  * Applique les filtres de la page : la saison (option de la liste déroulante,
  * reconnue par ses années : « 2026-2027 », « 2026/2027 »… ; à défaut, la
- * période 1/09 → 31/08 dans les champs de dates) et « masquer les familles au
- * solde nul » (case à cocher dont le nom évoque solde / zéro / nul / masquer).
- * Le postback passe par la garde de lecture seule du client.
+ * période 1/09 → 31/08 dans les champs de dates ; sans liste de saison ni
+ * dates, la page montre la saison courante et se lit telle quelle) et « masquer
+ * les familles au solde nul » (case à cocher dont le nom évoque solde / zéro /
+ * nul / masquer). Le postback passe par la garde de lecture seule du client.
  */
 export async function filtrerPage(
   client: Pick<IntranetClient, 'postFilter'>,
   page: IntranetPage,
   saison: string,
+  aujourdhui: Date = new Date(),
 ): Promise<IntranetPage> {
   if (!page.form) throw new Error('Page sans formulaire : filtres inapplicables.');
   const $ = cheerio.load(page.html);
@@ -104,7 +107,10 @@ export async function filtrerPage(
   else {
     const annees = anneesSaison(saison);
     if (annees) values = valeursPeriode(page.form.fields, `${annees.debut}-09-01`, `${annees.fin}-08-31`);
-    if (!Object.keys(values).length) throw new SaisonAbsenteError(saison, page.html);
+    if (!Object.keys(values).length) {
+      if (aUneListeDeSaison(page.html)) throw new SaisonAbsenteError(saison, page.html);
+      exigerSaisonCourante(saison, aujourdhui);
+    }
   }
   const masque = $('input[type="checkbox"]')
     .toArray()
@@ -122,6 +128,15 @@ export async function filtrerPage(
   return client.postFilter(
     { ...page, form },
     bouton ? { kind: 'search', values, button: bouton } : { kind: 'filter', values, eventTarget: seasonSelect! },
+  );
+}
+
+function exigerSaisonCourante(saison: string, aujourdhui: Date) {
+  const courante = currentExercice(aujourdhui);
+  const voulue = anneesSaison(saison);
+  if (voulue && `${voulue.debut}-${voulue.fin}` === courante) return;
+  throw new Error(
+    `La page n'a ni liste de saison ni champs de dates : elle ne montre que la saison courante (${courante}), pas « ${saison} ».`,
   );
 }
 

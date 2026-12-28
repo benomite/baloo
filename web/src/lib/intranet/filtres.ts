@@ -63,6 +63,19 @@ export function trouverOptionSaison(html: string, saison: string): OptionSaison 
   return meilleur ? { select: meilleur.select, value: meilleur.value, libelle: meilleur.libelle } : null;
 }
 
+export function aUneListeDeSaison(html: string): boolean {
+  const $ = cheerio.load(html);
+  return $('select')
+    .toArray()
+    .some((sel) => {
+      const libelles = $(sel)
+        .find('option')
+        .toArray()
+        .map((o) => $(o).text());
+      return /saison/i.test($(sel).attr('name') ?? '') || libelles.some((l) => /saison/.test(norm(l)) || anneesSaison(l) !== null);
+    });
+}
+
 /**
  * Listes déroulantes de la page et leurs options (libellés), pour les messages
  * d'erreur. Seules les listes de période (nom ou options qui parlent de
