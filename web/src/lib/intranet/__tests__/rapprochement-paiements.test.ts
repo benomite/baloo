@@ -83,6 +83,17 @@ describe('rapprocherPaiementsFamilles', () => {
     expect(sans.par_type.virement).toBeUndefined();
   });
 
+  it('#203 — un crédit Lemonway est un paiement en ligne déjà connu de l’Intranet, pas un virement non déclaré', () => {
+    const r = run([p('DUPONT', 4500, '2026-09-10', 'paiement_en_ligne')], {
+      credits_bancaires: [
+        { id: 'LW1', date: '2026-09-12', montant_centimes: 3000, libelle: 'VIR SEPA LEMONWAY SAS' },
+        { id: 'LW2', date: '2026-09-13', montant_centimes: 1500, libelle: 'VIR LEMON WAY' },
+      ],
+    });
+    expect(r.par_type.virement).toBeUndefined();
+    expect(r.par_type.paiement_en_ligne.comparaison_totaux).toEqual({ intranet_centimes: 4500, banque_centimes: 4500, ecart_centimes: 0 });
+  });
+
   it('un dépôt Baloo sans paiement Intranet est « reçu non déclaré » ; hors période ignoré', () => {
     const r = run([], {
       depots_cheques: [

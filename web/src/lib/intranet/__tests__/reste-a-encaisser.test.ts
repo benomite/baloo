@@ -78,4 +78,33 @@ describe('filtrerPage', () => {
       button: { name: 'ctl00$btnAfficher' },
     });
   });
+
+  const pageSansFiltreDeSaison = (): IntranetPage => {
+    const h = html.replace(
+      /<select[\s\S]*?<input type="submit"[^>]*>/,
+      `<select name="ctl00$MainContent$ddlStructure"><option value="1" selected="selected">0123456789 - GROUPE TEST</option></select>
+       <input type="checkbox" name="ctl00$MainContent$chkCacherSoldeZero" />
+       <select name="ctl00$MainContent$ddlTri"><option value="NOM">Nom</option><option value="SOLDE">Solde</option></select>
+       <input type="submit" name="ctl00$MainContent$btnValider" value="Valider" />`,
+    );
+    return { page: 'syntheseJournauxFamille', html: h, form: parseAspNetForm(h) };
+  };
+  const le28decembre2026 = new Date(2026, 11, 28);
+
+  it('#203 — sans liste de saison ni dates, lit la saison courante telle quelle : case cochée, Valider', async () => {
+    const postFilter = vi.fn(async (p: IntranetPage) => p);
+    await filtrerPage({ postFilter } as never, pageSansFiltreDeSaison(), '2026-2027', le28decembre2026);
+    const [, input] = postFilter.mock.calls[0] as unknown as [IntranetPage, Record<string, unknown>];
+    expect(input).toEqual({
+      kind: 'search',
+      values: { ctl00$MainContent$chkCacherSoldeZero: 'on' },
+      button: { name: 'ctl00$MainContent$btnValider', value: 'Valider' },
+    });
+  });
+
+  it('#203 — sans liste de saison ni dates, refuse une autre saison que la courante', async () => {
+    await expect(filtrerPage({} as never, pageSansFiltreDeSaison(), '2025-2026', le28decembre2026)).rejects.toThrow(
+      /ne montre que la saison courante \(2026-2027\), pas « 2025-2026 »/,
+    );
+  });
 });

@@ -80,7 +80,7 @@ const MODE_PAR_TYPE: Record<string, ResultatType['mode']> = {
 
 const RE_VIREMENT = /(\bvir\b|virement|\bvir\.)/i;
 const RE_CARTE_TERMINAL = /(sumup|\btpe\b|terminal|remise cb|\bcb\b|carte)/i;
-const RE_EN_LIGNE = /(helloasso|payline|stripe|paypal|en ligne|internet|\bweb\b)/i;
+const RE_EN_LIGNE = /(helloasso|lemon ?way|payline|stripe|paypal|en ligne|internet|\bweb\b)/i;
 
 const estVirementNu = (libelle: string) =>
   RE_VIREMENT.test(libelle) && !RE_EN_LIGNE.test(libelle) && !RE_CARTE_TERMINAL.test(libelle);
