@@ -505,7 +505,7 @@ async function collectVentilationsIncompletes(
       attendu: `Ventilation incomplète, alerte bloquante pour la clôture : ${manque.join(', ')} manquante(s). La compléter ${ou}.${proposition}`,
       tool:
         e.comptaweb_ecriture_id != null
-          ? `corriger dans Comptaweb, puis resync_ecriture(ecriture_id='${e.id}')`
+          ? `completer_ventilation_comptaweb(ecriture_cw_id=${e.comptaweb_ecriture_id}) (aperçu puis confirmation, resync compris), ou corriger dans Comptaweb puis resync_ecriture(ecriture_id='${e.id}')`
           : `corriger dans Comptaweb, puis sync_run(force=true)`,
       lien,
     });

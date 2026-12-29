@@ -12,8 +12,15 @@
 // création (`activiteExiste`) : une redirection seule ne suffit pas (cf. les
 // écritures « créées » hors exercice, 2026-09-11).
 import * as cheerio from 'cheerio';
-import type { AnyNode } from 'domhandler';
 import { fetchHtml, ComptawebSessionExpiredError } from './http';
+import {
+  champsEnvoyesParLeNavigateur,
+  erreursAffichees,
+  posterFormulaire,
+  resoudreLien,
+  versLaConnexion,
+  type ReponsePost,
+} from './formulaire';
 import type { ComptawebConfig, RefOption } from './types';
 
 const PAGE_DEPART = '/exercice?m=1';
@@ -33,12 +40,6 @@ export interface FormulaireActivite {
 export interface ActivitesWriteDeps {
   lire?: (config: ComptawebConfig, path: string) => Promise<string>;
   poster?: (config: ComptawebConfig, path: string, body: URLSearchParams) => Promise<ReponsePost>;
-}
-
-export interface ReponsePost {
-  status: number;
-  location: string;
-  body: string;
 }
 
 /** Libellé comparable : sans accents, casse, tirets ni espaces multiples. */
@@ -96,35 +97,7 @@ export function parseFormulaireActivite(html: string, formPath: string): Formula
 
     const champLibelle = $(libelle).attr('name')!;
     const champCategorie = $(categorie).attr('name')!;
-    const champs: [string, string][] = [];
-    const ajouter = (el: AnyNode) => {
-      const name = $(el).attr('name');
-      if (!name || name === champLibelle || name === champCategorie) return;
-      const tag = (el as { tagName?: string }).tagName?.toLowerCase();
-      if (tag === 'select') {
-        const opt = $(el).find('option[selected]').first().length
-          ? $(el).find('option[selected]').first()
-          : $(el).find('option').first();
-        champs.push([name, opt.attr('value') ?? '']);
-        return;
-      }
-      if (tag === 'textarea') {
-        champs.push([name, $(el).text()]);
-        return;
-      }
-      if (tag === 'button') {
-        if (($(el).attr('type') ?? 'submit').toLowerCase() === 'submit') champs.push([name, $(el).attr('value') ?? '']);
-        return;
-      }
-      const type = ($(el).attr('type') ?? 'text').toLowerCase();
-      if (type === 'checkbox' || type === 'radio') {
-        if ($(el).is('[checked]')) champs.push([name, $(el).attr('value') ?? 'on']);
-        return;
-      }
-      if (type === 'file' || type === 'image' || type === 'reset') return;
-      champs.push([name, $(el).attr('value') ?? '']);
-    };
-    form.find('input, select, textarea, button').toArray().forEach(ajouter);
+    const champs = champsEnvoyesParLeNavigateur($, form, (name) => name === champLibelle || name === champCategorie);
 
     const categories = $(categorie)
       .find('option')
@@ -144,17 +117,6 @@ export function parseFormulaireActivite(html: string, formPath: string): Formula
   return null;
 }
 
-// Un lien relatif se résout par rapport à la page où il a été lu. Jamais de
-// sortie du domaine Comptaweb (la session n'a rien à y faire).
-function resoudre(config: ComptawebConfig, depuis: string, href: string): string {
-  const base = new URL(config.baseUrl);
-  const url = new URL(href, new URL(depuis, base));
-  if (url.origin !== base.origin) {
-    throw new Error(`Lien Comptaweb inattendu hors de ${base.origin} : ${url.href}`);
-  }
-  return url.pathname + url.search;
-}
-
 /** Trouve et lit le formulaire Administration > Activités > Ajouter. */
 export async function lireFormulaireActivite(
   config: ComptawebConfig,
@@ -167,7 +129,7 @@ export async function lireFormulaireActivite(
   if (!hrefListe) {
     throw new Error('Lien « Activités » introuvable dans le menu Comptaweb — le layout a changé, ou le compte n’a pas accès à l’administration des activités.');
   }
-  const pathListe = resoudre(config, PAGE_DEPART, hrefListe);
+  const pathListe = resoudreLien(config, PAGE_DEPART, hrefListe);
   const liste = await lire(config, pathListe);
   const surListe = parseFormulaireActivite(liste, pathListe);
   if (surListe) return surListe;
@@ -176,12 +138,12 @@ export async function lireFormulaireActivite(
   if (!hrefAjout) {
     throw new Error(`Lien « Ajouter » introuvable sur la liste des activités Comptaweb (${pathListe}) — le layout a changé.`);
   }
-  const pathAjout = resoudre(config, pathListe, hrefAjout);
+  const pathAjout = resoudreLien(config, pathListe, hrefAjout);
   const form = parseFormulaireActivite(await lire(config, pathAjout), pathAjout);
   if (!form) {
     throw new Error(`Formulaire d'ajout d'activité introuvable sur ${pathAjout} (champ libellé + select catégorie) — le layout Comptaweb a changé.`);
   }
-  return { ...form, actionPath: resoudre(config, pathAjout, form.actionPath) };
+  return { ...form, actionPath: resoudreLien(config, pathAjout, form.actionPath) };
 }
 
 export function corpsActivite(form: FormulaireActivite, libelle: string, categorieValue: string): URLSearchParams {
@@ -190,21 +152,6 @@ export function corpsActivite(form: FormulaireActivite, libelle: string, categor
   body.set(form.champLibelle, libelle);
   body.set(form.champCategorie, categorieValue);
   return body;
-}
-
-async function posterFormulaire(config: ComptawebConfig, path: string, body: URLSearchParams): Promise<ReponsePost> {
-  const res = await fetch(new URL(path, config.baseUrl), {
-    method: 'POST',
-    redirect: 'manual',
-    headers: {
-      Cookie: config.cookie,
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'User-Agent': 'baloo-compta/0.1',
-      Accept: 'text/html',
-    },
-    body: body.toString(),
-  });
-  return { status: res.status, location: res.headers.get('location') ?? '', body: await res.text() };
 }
 
 /**
@@ -222,15 +169,10 @@ export async function envoyerActivite(
   const poster = deps.poster ?? posterFormulaire;
   const res = await poster(config, form.actionPath, corpsActivite(form, libelle, categorieValue));
   if (res.status >= 300 && res.status < 400) {
-    if (/\/login\b|auth\.sgdf\.fr|openid-connect/.test(res.location)) throw new ComptawebSessionExpiredError();
+    if (versLaConnexion(res.location)) throw new ComptawebSessionExpiredError();
     return;
   }
-  const $ = cheerio.load(res.body);
-  const erreurs: string[] = [];
-  $('.alert-danger, .alert-error, .invalid-feedback, .help-block, li.error, .form-error-message').each((_, el) => {
-    const t = $(el).text().trim();
-    if (t && !erreurs.includes(t)) erreurs.push(t);
-  });
+  const erreurs = erreursAffichees(res.body);
   // Formulaire ré-affiché (Symfony rend 200 sur un formulaire invalide) ou erreur HTTP.
   if (res.status >= 400 || erreurs.length || parseFormulaireActivite(res.body, form.formPath)) {
     throw new Error(

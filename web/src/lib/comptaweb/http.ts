@@ -7,7 +7,7 @@ export class ComptawebSessionExpiredError extends Error {
   }
 }
 
-export async function fetchHtml(config: ComptawebConfig, path: string): Promise<string> {
+export async function fetchHtml(config: ComptawebConfig, path: string, referer?: string): Promise<string> {
   const url = new URL(path, config.baseUrl);
   const response = await fetch(url, {
     method: 'GET',
@@ -16,6 +16,7 @@ export async function fetchHtml(config: ComptawebConfig, path: string): Promise<
       Cookie: config.cookie,
       Accept: 'text/html,application/xhtml+xml',
       'User-Agent': 'baloo-compta/0.1 (+https://github.com/benomite/baloo)',
+      ...(referer ? { Referer: new URL(referer, config.baseUrl).href } : {}),
     },
   });
 

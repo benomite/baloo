@@ -60,7 +60,7 @@ function centsToMontantFr(cents: number): string {
 
 // Unités et activités : ID de l'exercice demandé (Comptaweb les renumérote à
 // chaque exercice, ADR-041). Natures et modes : ID stable, colonne directe.
-async function lookupComptawebId(
+export async function lookupComptawebId(
   table: 'categories' | 'activites' | 'unites' | 'modes_paiement',
   id: string | null | undefined,
   exercice: string,

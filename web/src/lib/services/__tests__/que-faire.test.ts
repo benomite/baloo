@@ -279,6 +279,7 @@ describe('getQueFaire', () => {
     expect(byRef['m-act'].attendu).toContain('bloquante pour la clôture');
     expect(byRef['m-act'].lien).toBe('https://comptaweb.sgdf.fr/recettedepense/501/afficher');
     expect(byRef['m-act'].tool).toContain("resync_ecriture(ecriture_id='m-act')");
+    expect(byRef['m-act'].tool).toContain('completer_ventilation_comptaweb(ecriture_cw_id=501)');
     expect(byRef['m-act'].urgence).toBe('moyenne');
     expect(r.compteurs.find((c) => c.categorie === 'ventilation_incomplete')?.count).toBe(3);
   });
