@@ -29,6 +29,7 @@ import { registerDepotsTools } from './tools/depots';
 import { registerComptawebClientTools } from './tools/comptaweb-client';
 import { registerSyncReferentielsTools } from './tools/sync-referentiels';
 import { registerActivitesComptawebTools } from './tools/activites-comptaweb';
+import { registerVentilationComptawebTools } from './tools/ventilation-comptaweb';
 import { registerSyncTools } from './tools/sync';
 import { registerSuggestionsLienTools } from './tools/suggestions-lien';
 import { registerCampsTools } from './tools/camps';
@@ -140,6 +141,7 @@ export function registerAllTools(server: McpServer, ctx: McpContext): void {
   registerSyncReferentielsTools(server, ctx);
   // #180 — créer une activité Comptaweb (aperçu puis confirmation, resync).
   registerActivitesComptawebTools(server, ctx);
+  registerVentilationComptawebTools(server, ctx);
 
   // Phase 2 — Sync incrémentale Comptaweb (2 tools)
   registerSyncTools(server, ctx);
