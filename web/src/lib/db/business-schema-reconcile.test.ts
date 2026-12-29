@@ -55,6 +55,14 @@ describe('ensureReconcileSchema', () => {
     expect(cols.some((c) => c.name === 'cw_signature')).toBe(true);
   });
 
+  it('ajoute la colonne ecritures.cw_hors_journal (#207), sans rien réécrire au second passage', async () => {
+    await createEcrituresPhase1(db);
+    await ensureReconcileSchema(db);
+    await ensureReconcileSchema(db);
+    const cols = await db.prepare('PRAGMA table_info(ecritures)').all<{ name: string }>();
+    expect(cols.filter((c) => c.name === 'cw_hors_journal')).toHaveLength(1);
+  });
+
   it('ajoute les compteurs + scope à sync_runs', async () => {
     await ensureSyncRunsSchema(db);
     await ensureReconcileSchema(db);

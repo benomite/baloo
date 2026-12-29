@@ -149,3 +149,65 @@ describe('scanDraftsFromComptaweb — écriture annoncée (#70)', () => {
     expect((await rows(db)).map((r) => r.ligne_bancaire_id)).toEqual([601, 601]);
   });
 });
+
+describe('scanDraftsFromComptaweb — miroir saisi par le territoire, sans ligne bancaire (#207)', () => {
+  beforeEach(() => { idCounter = 0; bankLinesRef.value = []; cwComptablesRef.value = []; });
+
+  const CW_FORMATION = 2511807;
+
+  async function miroirVentile(db: DbWrapper) {
+    for (const [id, montant] of [['ECR-F1', 20000], ['ECR-F2', 12000]] as const) {
+      await db
+        .prepare(
+          `INSERT INTO ecritures (id, group_id, date_ecriture, description, amount_cents, type, status,
+             comptaweb_ecriture_id, attend_ligne_bancaire)
+           VALUES (?, ?, '2026-12-20', 'Participation formation territoriale BAFA', ?, 'depense', 'mirror', ?, 1)`,
+        )
+        .run(id, G, montant, CW_FORMATION);
+    }
+  }
+
+  function virementTerritoire(id: number, date = '2027-01-08', montant = -32000) {
+    return { id, dateOperation: date, montantCentimes: montant, intitule: 'VIR SEPA TERRITOIRE SGDF FORMATION', sousLignes: [] };
+  }
+
+  it('le virement de son montant total est rattaché à toutes ses ventilations, sans brouillon', async () => {
+    const db = await setupDb();
+    await miroirVentile(db);
+    cwComptablesRef.value = [{ id: CW_FORMATION }];
+    bankLinesRef.value = [virementTerritoire(801)];
+
+    const res = await scanDraftsFromComptaweb({ groupId: G }, db);
+
+    expect(res).toMatchObject({ crees: 0, rattaches: 1 });
+    expect((await rows(db)).map((r) => [r.id, r.ligne_bancaire_id, r.attend_ligne_bancaire])).toEqual([
+      ['ECR-F1', 801, 0],
+      ['ECR-F2', 801, 0],
+    ]);
+
+    const suivant = await scanDraftsFromComptaweb({ groupId: G }, db);
+    expect(suivant.crees).toBe(0);
+  });
+
+  it('un crédit du même montant ne se rattache pas à une dépense du territoire', async () => {
+    const db = await setupDb();
+    await miroirVentile(db);
+    cwComptablesRef.value = [{ id: CW_FORMATION }];
+    bankLinesRef.value = [virementTerritoire(802, '2027-01-08', 32000)];
+
+    const res = await scanDraftsFromComptaweb({ groupId: G }, db);
+
+    expect(res).toMatchObject({ crees: 1, rattaches: 0 });
+  });
+
+  it('une seule ventilation au montant de la ligne ne suffit pas : il faut le total de l’écriture', async () => {
+    const db = await setupDb();
+    await miroirVentile(db);
+    cwComptablesRef.value = [{ id: CW_FORMATION }];
+    bankLinesRef.value = [virementTerritoire(803, '2027-01-08', -20000)];
+
+    const res = await scanDraftsFromComptaweb({ groupId: G }, db);
+
+    expect(res).toMatchObject({ crees: 1, rattaches: 0 });
+  });
+});

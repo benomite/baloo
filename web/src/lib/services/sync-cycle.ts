@@ -43,6 +43,7 @@ import type { EcritureDetail, SyncScope } from '../comptaweb';
 import type {
   ComptawebConfig,
   CwEcritureRow,
+  EcritureComptableNonRapprochee,
   RapprochementBancaireData,
   ScrapeListeEcrituresResult,
 } from '../comptaweb/types';
@@ -59,7 +60,7 @@ import {
   type VentCandidate,
 } from './ecritures-sync-reconcile';
 import { upsertSuggestion } from './cw-link-suggestions';
-import { importHorsResultatTransfers } from './hors-resultat-import';
+import { importEcrituresHorsJournal } from './hors-journal-import';
 import { CATEGORIES_HORS_RESULTAT } from './overview';
 import { exercicesActifs, type ExerciceActif } from './exercices-actifs';
 import { getGroupe } from './groupes';
@@ -313,7 +314,7 @@ async function loadBalooRows(db: DbWrapper, groupId: string): Promise<BalooRow[]
   return db
     .prepare(
       `SELECT id, status, comptaweb_ecriture_id, amount_cents, type, date_ecriture,
-              cw_signature, activite_id, unite_id, category_id, ventilation_group_id
+              cw_signature, cw_hors_journal, activite_id, unite_id, category_id, ventilation_group_id
        FROM ecritures
        WHERE group_id = ? AND status IN ('mirror','pending_sync','divergent','draft')`,
     )
@@ -326,6 +327,7 @@ async function loadBalooRows(db: DbWrapper, groupId: string): Promise<BalooRow[]
       type: 'depense' | 'recette';
       date_ecriture: string;
       cw_signature: string | null;
+      cw_hors_journal: number | null;
       activite_id: string | null;
       unite_id: string | null;
       category_id: string | null;
@@ -340,7 +342,11 @@ async function loadBalooRows(db: DbWrapper, groupId: string): Promise<BalooRow[]
         dateEcriture: r.date_ecriture,
         cwSignature: r.cw_signature,
         hasImputation: r.activite_id != null || r.unite_id != null || r.category_id != null,
-        horsResultat: r.category_id != null && (CATEGORIES_HORS_RESULTAT as readonly string[]).includes(r.category_id),
+        horsJournal:
+          r.cw_hors_journal === 1 ||
+          (!r.cw_signature &&
+            r.category_id != null &&
+            (CATEGORIES_HORS_RESULTAT as readonly string[]).includes(r.category_id)),
         ventilationGroupId: r.ventilation_group_id,
       })),
     );
@@ -364,6 +370,7 @@ interface CwEcritureMeta {
   intitule: string;
   numeroPiece: string;
   signature: string;
+  horsJournal: boolean;
 }
 
 function metaFromSnapshot(cw: CwSnapshotRow): CwEcritureMeta {
@@ -374,6 +381,19 @@ function metaFromSnapshot(cw: CwSnapshotRow): CwEcritureMeta {
     intitule: cw.intitule,
     numeroPiece: cw.numeroPiece,
     signature: cw.signature,
+    horsJournal: false,
+  };
+}
+
+function metaHorsJournal(c: EcritureComptableNonRapprochee, type: 'depense' | 'recette'): CwEcritureMeta {
+  return {
+    cwId: c.id,
+    date: c.dateEcriture,
+    type,
+    intitule: c.intitule,
+    numeroPiece: c.numeroPiece,
+    signature: '',
+    horsJournal: true,
   };
 }
 
@@ -530,7 +550,7 @@ async function writeVentilation(
       `UPDATE ecritures SET
          date_ecriture = ?, description = ?, amount_cents = ?, type = ?,
          numero_piece = ?, cw_numero_piece = ?, comptaweb_ecriture_id = ?,
-         cw_signature = ?, status = 'mirror', comptaweb_synced = 1,
+         cw_signature = ?, cw_hors_journal = ?, status = 'mirror', comptaweb_synced = 1,
          activite_id = COALESCE(?, activite_id),
          unite_id = COALESCE(?, unite_id),
          category_id = COALESCE(?, category_id),
@@ -546,6 +566,7 @@ async function writeVentilation(
       meta.numeroPiece,
       meta.cwId,
       meta.signature,
+      meta.horsJournal ? 1 : 0,
       vent.activiteId,
       vent.uniteId,
       vent.categoryId,
@@ -602,10 +623,10 @@ async function processCwEcriture(
       .prepare(
         `INSERT INTO ecritures
            (id, group_id, date_ecriture, description, amount_cents, type,
-            numero_piece, cw_numero_piece, comptaweb_ecriture_id, cw_signature,
+            numero_piece, cw_numero_piece, comptaweb_ecriture_id, cw_signature, cw_hors_journal,
             status, comptaweb_synced, activite_id, unite_id, category_id,
             justif_attendu, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mirror', 1, ?, ?, ?, 1, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mirror', 1, ?, ?, ?, 1, ?, ?)`,
       )
       .run(
         newId,
@@ -618,6 +639,7 @@ async function processCwEcriture(
         meta.numeroPiece,
         meta.cwId,
         meta.signature,
+        meta.horsJournal ? 1 : 0,
         v.activiteId,
         v.uniteId,
         v.categoryId,
@@ -723,7 +745,8 @@ export async function resyncEcritureDetail(
 ): Promise<ResyncResult> {
   const ecr = await db
     .prepare(
-      `SELECT comptaweb_ecriture_id, date_ecriture, type, description, numero_piece, cw_numero_piece, cw_signature
+      `SELECT comptaweb_ecriture_id, date_ecriture, type, description, numero_piece, cw_numero_piece, cw_signature,
+              cw_hors_journal
        FROM ecritures WHERE id = ? AND group_id = ?`,
     )
     .get<{
@@ -734,6 +757,7 @@ export async function resyncEcritureDetail(
       numero_piece: string | null;
       cw_numero_piece: string | null;
       cw_signature: string | null;
+      cw_hors_journal: number | null;
     }>(ecritureId, groupId);
   if (!ecr) return { ok: false, reason: 'not_found' };
   if (ecr.comptaweb_ecriture_id == null) return { ok: false, reason: 'not_linked' };
@@ -763,6 +787,7 @@ export async function resyncEcritureDetail(
     intitule: ecr.description,
     numeroPiece: ecr.cw_numero_piece ?? ecr.numero_piece ?? '',
     signature: ecr.cw_signature ?? '',
+    horsJournal: ecr.cw_hors_journal === 1,
   };
   const counts = await processCwEcriture(db, groupId, meta, resolvers, currentTimestamp());
   return { ok: true, updated: counts.updated, created: counts.created, orphaned: counts.orphaned };
@@ -1029,26 +1054,18 @@ async function syncUnExercice(ctx: ContexteExercice): Promise<CompteursExercice>
     if (created) suggestionsCreated++;
   }
 
-  // 7f. Transferts inter-structures (hors résultat) : ces écritures CW sont
-  //     dans le rapprochement bancaire mais PAS dans /recettedepense. On les
-  //     importe comme lignes validées (mirror), en promouvant le draft
-  //     bancaire matchant s'il existe. Filtre sur tiers 'Echelon National'.
-  const comptables = draftsResult.ecrituresComptables ?? [];
-  const transfers = comptables
-    .filter((c) => c.tiers.trim() === 'Echelon National')
-    .map((c) => ({
-      cwId: c.id,
-      dateEcriture: c.dateEcriture,
-      montantCentimes: c.montantCentimes,
-      intitule: c.intitule,
-      // Le sens vient de la colonne type de CW, pas du signe du montant (#192).
-      type: c.type,
-    }));
-  if (transfers.length > 0) {
-    const transferRes = await importHorsResultatTransfers(db, { groupId }, transfers);
-    promoted += transferRes.promoted;
-    imported += transferRes.created;
-  }
+  const horsJournal = (draftsResult.ecrituresComptables ?? []).filter((c) => !snapByCwId.has(c.id));
+  let lecturesHorsJournal = Math.max(0, budgetDetail - detailFetches);
+  const horsJournalRes = await importEcrituresHorsJournal(db, { groupId }, horsJournal, {
+    disponible: () => lecturesHorsJournal > 0,
+    ventiler: async (c, type) => {
+      lecturesHorsJournal--;
+      detailFetches++;
+      await processCwEcriture(db, groupId, metaHorsJournal(c, type), resolvers, now);
+    },
+  });
+  promoted += horsJournalRes.promoted;
+  imported += horsJournalRes.created;
 
   return {
     promoted,
@@ -1058,7 +1075,7 @@ async function syncUnExercice(ctx: ContexteExercice): Promise<CompteursExercice>
     imported,
     suggestionsCreated,
     detailFetches,
-    remaining,
+    remaining: remaining + horsJournalRes.reportees,
     warnings: draftsWarnings,
   };
 }

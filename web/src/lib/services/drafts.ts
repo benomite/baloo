@@ -220,6 +220,7 @@ async function loadEcrituresAnticipees(
 export interface EcritureAnnoncee extends EcritureAnticipee {
   type: 'depense' | 'recette';
   ventilationGroupId: string | null;
+  comptawebEcritureId: number | null;
 }
 
 // Candidates : drapeau `attend_ligne_bancaire`, pas encore de ligne, et pas
@@ -247,6 +248,9 @@ async function loadEcrituresAnnoncees(
                 COALESCE(
                   (SELECT SUM(g.amount_cents) FROM ecritures g
                     WHERE g.group_id = e.group_id AND g.ventilation_group_id = e.ventilation_group_id),
+                  (SELECT SUM(g.amount_cents) FROM ecritures g
+                    WHERE g.group_id = e.group_id AND g.comptaweb_ecriture_id = e.comptaweb_ecriture_id
+                      AND g.attend_ligne_bancaire = 1 AND g.ligne_bancaire_id IS NULL),
                   e.amount_cents) AS totalCents
            FROM ecritures e
           WHERE e.group_id = ? AND e.attend_ligne_bancaire = 1 AND e.ligne_bancaire_id IS NULL
@@ -268,10 +272,12 @@ async function loadEcrituresAnnoncees(
         : ['draft', 'pending_cw', 'pending_sync'].includes(r.status),
     )
     .filter((r) => {
-      // Un groupe de ventilation = une seule écriture annoncée.
-      if (!r.vg) return true;
-      if (vus.has(r.vg)) return false;
-      vus.add(r.vg);
+      // Un groupe de ventilation, ou une écriture Comptaweb et ses
+      // ventilations = une seule écriture annoncée.
+      const ecritureUnique = r.vg ?? (r.cwId !== null ? `cw:${r.cwId}` : null);
+      if (!ecritureUnique) return true;
+      if (vus.has(ecritureUnique)) return false;
+      vus.add(ecritureUnique);
       return true;
     })
     .map((r) => ({
@@ -280,6 +286,7 @@ async function loadEcrituresAnnoncees(
       totalCents: Math.abs(r.totalCents),
       type: r.type as 'depense' | 'recette',
       ventilationGroupId: r.vg,
+      comptawebEcritureId: r.cwId,
     }));
 }
 
@@ -436,7 +443,8 @@ export async function scanDraftsFromComptaweb(
               libelle_origine = COALESCE(libelle_origine, ?),
               attend_ligne_bancaire = 0, updated_at = ?
         WHERE group_id = ? AND ligne_bancaire_id IS NULL
-          AND (id = ? OR (ventilation_group_id IS NOT NULL AND ventilation_group_id = ?))`,
+          AND (id = ? OR (ventilation_group_id IS NOT NULL AND ventilation_group_id = ?)
+               OR (attend_ligne_bancaire = 1 AND comptaweb_ecriture_id IS NOT NULL AND comptaweb_ecriture_id = ?))`,
     );
 
     for (const ligne of data.ecrituresBancaires) {
@@ -564,10 +572,11 @@ export async function scanDraftsFromComptaweb(
           );
           if (annoncee) {
             annonceesUtilisees.add(annoncee);
-            const vg = annoncees.find((a) => a.id === annoncee)?.ventilationGroupId ?? null;
+            const ecritureAnnoncee = annoncees.find((a) => a.id === annoncee);
             await rattacherAnnoncee.run(
               c.ligneBancaireId, c.sousLigneIndex, c.libelProposal, currentTimestamp(),
-              groupId, annoncee, vg,
+              groupId, annoncee, ecritureAnnoncee?.ventilationGroupId ?? null,
+              ecritureAnnoncee?.comptawebEcritureId ?? null,
             );
             rattaches++;
             continue;

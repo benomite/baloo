@@ -50,6 +50,8 @@ const ECRITURES_DDL = `
     ligne_bancaire_sous_index INTEGER,
     comptaweb_ecriture_id INTEGER,
     ventilation_group_id TEXT,
+    attend_ligne_bancaire INTEGER,
+    tiers_categ TEXT,
     notes TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
@@ -184,12 +186,14 @@ function mockOpts(opts: {
   force?: boolean;
   scope?: SyncCycleOptions['scope'];
   failScrape?: boolean;
+  maxDetailFetches?: number;
 }): SyncCycleOptions {
   return {
     trigger: opts.trigger ?? 'client',
     force: opts.force,
     scope: opts.scope,
     now: opts.now,
+    maxDetailFetches: opts.maxDetailFetches,
     loadConfig: async () => FAKE_CONFIG,
     scrapeListe: async (): Promise<ScrapeListeEcrituresResult> => {
       if (opts.failScrape) throw new Error('CW down');
@@ -882,9 +886,13 @@ describe('runSyncCycle — import des transferts hors résultat (Echelon Nationa
     expect(e?.description).toContain('Regroupement');
   });
 
-  it('ignore une écriture comptable ordinaire (tiers ≠ Echelon National)', async () => {
+  it('une écriture non rapprochée présente dans le journal est importée une seule fois, par le journal', async () => {
     const opts = mockOpts({
-      ecritures: [],
+      ecritures: [makeRow({
+        id: 2303515, numeroPiece: 'SA25-13', dateEcriture: '2025-09-20', intitule: 'hébergement weekend SCC',
+        montantCentimes: 16250,
+      })],
+      maxDetailFetches: 0,
       scanDrafts: async () => ({
         crees: 0,
         existants: 0,
@@ -899,8 +907,126 @@ describe('runSyncCycle — import des transferts hors résultat (Echelon Nationa
 
     const res = await runSyncCycle(db, 'g1', opts);
     expect(res.status).toBe('ok');
+    expect(res.remaining).toBe(1);
     const n = await db.prepare("SELECT COUNT(*) AS n FROM ecritures WHERE comptaweb_ecriture_id = 2303515").get<{ n: number }>();
-    expect(n?.n).toBe(0); // pas importée par cette passe
+    expect(n?.n).toBe(0);
+  });
+});
+
+describe('runSyncCycle — écritures saisies dans Comptaweb par le territoire (#207)', () => {
+  let db: DbWrapper;
+  beforeEach(async () => { ({ db } = await setupDb()); });
+
+  const FORMATION = {
+    id: 2511807, dateEcriture: '2026-12-20', type: 'Dépense', intitule: 'Participation formation territoriale BAFA',
+    devise: 'EUR', montantCentimes: 32000, numeroPiece: 'FT-2026-41', modeTransaction: 'Virement', tiers: 'Mon territoire',
+  };
+  const JOURNAL = [
+    makeRow({ id: 2500000, numeroPiece: 'ECR-2026-900', dateEcriture: '2026-12-01', montantCentimes: 1000 }),
+    makeRow({ id: 2520000, numeroPiece: 'ECR-2026-950', dateEcriture: '2026-12-28', montantCentimes: 2000 }),
+  ];
+  const DETAIL_FORMATION = {
+    ventilations: [
+      { montantCents: 20000, nature: 'Formation', activite: 'Formation', brancheprojet: 'Groupe' },
+      { montantCents: 12000, nature: 'Cotisations SGDF', activite: 'Fonctionnement', brancheprojet: 'Groupe' },
+    ],
+  };
+
+  function optsAvecFormation(over: Partial<Parameters<typeof mockOpts>[0]> = {}) {
+    return mockOpts({
+      ecritures: JOURNAL,
+      scanDrafts: async () => ({ crees: 0, existants: 0, supprimes: 0, ecrituresComptables: [FORMATION] }),
+      scrapeDetail: async (cwId: number) =>
+        cwId === FORMATION.id
+          ? DETAIL_FORMATION
+          : { ventilations: [{ montantCents: JOURNAL.find((r) => r.id === cwId)?.montantCentimes ?? 0, nature: 'Formation', activite: null, brancheprojet: null }] },
+      resolveCategoryId: async (nature: string) => ({ Formation: 'cat-formation', 'Cotisations SGDF': 'cat-cotisations' })[nature] ?? null,
+      resolveActiviteId: async (name: string) => `act-${name.toLowerCase()}`,
+      resolveUniteId: async () => 'unite-groupe',
+      force: true,
+      ...over,
+    });
+  }
+
+  async function lignesFormation() {
+    return db.prepare(
+      `SELECT status, description, amount_cents, type, category_id, activite_id, unite_id, numero_piece,
+              attend_ligne_bancaire, cw_hors_journal, tiers_categ, date_ecriture
+         FROM ecritures WHERE comptaweb_ecriture_id = ? ORDER BY amount_cents DESC`,
+    ).all<Record<string, unknown>>(FORMATION.id);
+  }
+
+  it('crée un miroir par ventilation, sans ligne bancaire, depuis la liste des écritures non rapprochées', async () => {
+    const res = await runSyncCycle(db, 'g1', optsAvecFormation());
+
+    expect(res.status).toBe('ok');
+    const commun = {
+      status: 'mirror', description: 'Participation formation territoriale BAFA', type: 'depense',
+      numero_piece: 'FT-2026-41', date_ecriture: '2026-12-20', unite_id: 'unite-groupe',
+      attend_ligne_bancaire: 1, cw_hors_journal: 1, tiers_categ: 'Mon territoire',
+    };
+    expect(await lignesFormation()).toEqual([
+      { ...commun, amount_cents: 20000, category_id: 'cat-formation', activite_id: 'act-formation' },
+      { ...commun, amount_cents: 12000, category_id: 'cat-cotisations', activite_id: 'act-fonctionnement' },
+    ]);
+    expect(res.imported_from_cw).toBe(JOURNAL.length + 2);
+  });
+
+  it('le cycle suivant ne la recrée pas et ne la passe pas en supprimee_cw (absente du journal par nature)', async () => {
+    await runSyncCycle(db, 'g1', optsAvecFormation());
+    const res = await runSyncCycle(db, 'g1', optsAvecFormation());
+
+    expect(res.supprimee_cw_detected).toBe(0);
+    const lignes = await lignesFormation();
+    expect(lignes).toHaveLength(2);
+    expect(lignes.every((l) => l.status === 'mirror')).toBe(true);
+  });
+
+  it('une fois rapprochée dans Comptaweb (absente des deux listes), elle reste en miroir', async () => {
+    await runSyncCycle(db, 'g1', optsAvecFormation());
+    await runSyncCycle(db, 'g1', optsAvecFormation({
+      scanDrafts: async () => ({ crees: 0, existants: 0, supprimes: 0, ecrituresComptables: [] }),
+    }));
+
+    expect((await lignesFormation()).map((l) => l.status)).toEqual(['mirror', 'mirror']);
+  });
+
+  it('budget de lectures épuisé par le journal : reportée au cycle suivant, comptée dans remaining', async () => {
+    const res = await runSyncCycle(db, 'g1', optsAvecFormation({ maxDetailFetches: 2 }));
+
+    expect(res.remaining).toBe(1);
+    expect(await lignesFormation()).toEqual([]);
+
+    const suivant = await runSyncCycle(db, 'g1', optsAvecFormation({ maxDetailFetches: 2 }));
+    expect(suivant.remaining).toBe(0);
+    expect(await lignesFormation()).toHaveLength(2);
+  });
+
+  it('une écriture du journal hors résultat, supprimée de Comptaweb, passe en supprimee_cw', async () => {
+    await insertEcriture(db, {
+      id: 'ECR-DOUBLON', status: 'mirror', comptaweb_ecriture_id: 2510000, cw_signature: 'sig-journal',
+      amount_cents: 32000, date_ecriture: '2026-12-15', description: 'Appel de fonds territoire (saisie du groupe)',
+    });
+    await db.prepare("UPDATE ecritures SET category_id = 'cat-flux-structures' WHERE id = 'ECR-DOUBLON'").run();
+
+    const res = await runSyncCycle(db, 'g1', optsAvecFormation());
+
+    expect(res.supprimee_cw_detected).toBe(1);
+    const doublon = await db.prepare("SELECT status FROM ecritures WHERE id = 'ECR-DOUBLON'").get<{ status: string }>();
+    expect(doublon?.status).toBe('supprimee_cw');
+  });
+
+  it("une écriture hors résultat jamais vue dans le journal (import Echelon National d'avant #207) n'est pas supprimée", async () => {
+    await insertEcriture(db, {
+      id: 'ECR-NAT', status: 'mirror', comptaweb_ecriture_id: 2510000, cw_signature: null,
+      amount_cents: 15900, date_ecriture: '2026-12-05', description: 'Regroupement de prélèvements nationaux',
+    });
+    await db.prepare("UPDATE ecritures SET category_id = 'cat-flux-structures' WHERE id = 'ECR-NAT'").run();
+
+    await runSyncCycle(db, 'g1', optsAvecFormation());
+
+    const nat = await db.prepare("SELECT status FROM ecritures WHERE id = 'ECR-NAT'").get<{ status: string }>();
+    expect(nat?.status).toBe('mirror');
   });
 });
 
