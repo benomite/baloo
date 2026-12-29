@@ -19,7 +19,7 @@ import {
 import { collecterTable } from '../src/lib/services/export/collecte';
 import { TABLES_INCLUSES } from '../src/lib/services/export/tables';
 import { dossierEcriture, dossierRemboursement, slug } from '../src/lib/services/export/arborescence';
-import { feuilleArchiveMasquee } from '../src/lib/services/export/feuilles';
+import { feuilleArchiveMasquee, origineFeuille, type OrigineFeuille } from '../src/lib/services/export/feuilles';
 import { genererIndexHtml, type SectionIndex, type BlocTableau } from '../src/lib/services/export/index-html';
 import { toBuffer, ecrireAtomique } from './lib/blob-io';
 import { getCliContext } from './cli-context';
@@ -51,6 +51,13 @@ let blobsTraites = 0;
 // Feuilles de remboursement qu'on n'a pas pu régénérer (cf.
 // `telechargerRemboursements`) : même traitement que `blobsManquants`.
 const feuillesEnEchec: LigneControle[] = [];
+const feuillesReconstitueesHorsEmpreinte: LigneControle[] = [];
+
+const LIBELLE_ORIGINE_FEUILLE: Record<OrigineFeuille, string> = {
+  enregistree: 'enregistrée',
+  reconstituee: 'reconstituée à l’export',
+  jamais_signee: 'jamais signée',
+};
 
 async function ecrireBlobVersFichier(
   j: { id: string; file_path: string; original_filename: string | null },
@@ -150,12 +157,17 @@ const CAVIARDAGE_PARAGRAPHES = [
     'l’IBAN du groupe et les numéros de téléphone ont été retirés de cette archive.',
   'Les abandons de frais ne font pas l’objet d’une signature électronique dans Baloo : seules ' +
     'les demandes de remboursement le sont (cf. `02-remboursements/signatures.csv`).',
-  'Chaque feuille de remboursement générée figure dans le dossier de sa demande ' +
+  'Chaque demande signée a sa feuille de remboursement dans son dossier ' +
     '(`02-remboursements/<dossier du remboursement>/feuille.pdf`), avec le même contenu et les ' +
     'mêmes signatures, mais les coordonnées bancaires du demandeur (IBAN / BIC) y sont masquées. ' +
-    'La colonne `feuille_signee` de `02-remboursements/remboursements.csv` indique quelles ' +
-    'demandes en ont une, et `02-remboursements/signatures.csv` porte la chaîne de signature ' +
-    'qui en fait la valeur probante.',
+    'La colonne `feuille` de `02-remboursements/remboursements.csv` distingue trois cas : ' +
+    '`enregistree` (la feuille enregistrée dans Baloo à la signature, régénérée à sa date), ' +
+    '`reconstituee` (demande signée dont le PDF n’a jamais été enregistré : la feuille est ' +
+    'produite à l’export depuis la demande et ses signatures d’origine, datée de la dernière ' +
+    'signature) et `jamais_signee` (demande sans signature dans Baloo, par exemple importée ' +
+    'd’Airtable : pas de `feuille.pdf`, rien n’a été signé). `02-remboursements/signatures.csv` ' +
+    'porte la chaîne de signature qui en fait la valeur probante ; une feuille reconstituée dont ' +
+    'la demande ne correspond plus à l’empreinte signée est signalée dans les contrôles ci-dessous.',
 ];
 
 async function main() {
@@ -205,7 +217,7 @@ async function main() {
 
   // 3bis. Les fichiers eux-mêmes, dans l'arborescence construite ci-dessus.
   await telechargerJustificatifsEcritures(db, groupId, bornes, racine, storage);
-  await telechargerRemboursements(db, groupId, bornes, racine, storage);
+  await telechargerRemboursements(db, groupId, remboursementsRows, racine, storage);
   await telechargerAbandons(db, groupId, bornes, racine, storage);
   await telechargerDepotsOrphelins(db, controles, racine, groupId, storage);
 
@@ -228,6 +240,18 @@ async function main() {
     cle: 'feuille_non_reproduite',
     titre: 'Feuilles de remboursement non reproduites dans l’archive',
     lignes: feuillesEnEchec,
+  });
+  controles.push({
+    cle: 'feuille_reconstituee_hors_empreinte',
+    titre: 'Feuilles reconstituées à l’export dont la demande ne correspond plus à l’empreinte signée (non conformes)',
+    lignes: feuillesReconstitueesHorsEmpreinte,
+  });
+  controles.push({
+    cle: 'remb_jamais_signe',
+    titre: 'Demandes jamais signées dans Baloo (pas de feuille.pdf)',
+    lignes: remboursementsRows
+      .filter((r) => r.feuille === 'jamais_signee')
+      .map((r) => ligneControleRemboursement(r, `statut ${String(r.status)}`)),
   });
 
   // `storage.fetch` ne distingue pas un fichier réellement absent d'une
@@ -368,7 +392,7 @@ async function construireSectionsIndex(d: DonneesSectionsIndex): Promise<Section
   const blocRemboursements: BlocTableau = {
     headers: [
       { label: 'Date' }, { label: 'Demandeur' }, { label: 'Montant', align: 'right' },
-      { label: 'Statut' }, { label: 'Feuille signée' },
+      { label: 'Statut' }, { label: 'Feuille' },
     ],
     lignes: await Promise.all(d.remboursementsRows.map(async (r) => {
       const relatif = `02-remboursements/${dossierRemboursement({
@@ -380,7 +404,7 @@ async function construireSectionsIndex(d: DonneesSectionsIndex): Promise<Section
           String(r.demandeur ?? ''),
           formatAmount(Number(r.total_cents ?? 0)),
           String(r.status ?? ''),
-          r.feuille_signee ? 'oui' : 'non',
+          LIBELLE_ORIGINE_FEUILLE[r.feuille as OrigineFeuille],
         ],
         dossierRelatif: await dossierRelatifSiExiste(d.racine, relatif),
       };
@@ -597,13 +621,7 @@ async function ecrireRemboursements(
   const rows = await db
     .prepare(
       `SELECT r.id, r.demandeur, r.email, r.total_cents, r.date_depense, r.created_at,
-              r.nature, u.code AS unite, r.status, r.date_paiement, r.ecriture_id,
-              EXISTS (
-                SELECT 1 FROM justificatifs j
-                 WHERE j.entity_type = 'remboursement_feuille'
-                   AND j.entity_id = r.id
-                   AND j.obsolete_at IS NULL
-              ) AS feuille_signee
+              r.nature, u.code AS unite, r.status, r.date_paiement, r.ecriture_id
          FROM remboursements r
          LEFT JOIN unites u ON u.id = r.unite_id
         WHERE r.group_id = ?
@@ -612,10 +630,11 @@ async function ecrireRemboursements(
         ORDER BY COALESCE(r.date_depense, r.created_at), r.id`,
     )
     .all<Record<string, unknown>>(groupId, bornes.debut, bornes.finInclusiveTs);
+  for (const r of rows) r.feuille = await origineFeuille(groupId, String(r.id));
 
   const headers = [
     'id', 'demandeur', 'email', 'montant', 'date', 'nature', 'unite',
-    'statut', 'date_paiement', 'ecriture_liee', 'feuille_signee',
+    'statut', 'date_paiement', 'ecriture_liee', 'feuille',
   ];
   await writeFile(
     join(racine, '02-remboursements', 'remboursements.csv'),
@@ -624,7 +643,7 @@ async function ecrireRemboursements(
       formatAmountCsv(Number(r.total_cents ?? 0)),
       r.date_depense ?? (r.created_at ? String(r.created_at).slice(0, 10) : ''),
       r.nature ?? '', r.unite ?? '', r.status, r.date_paiement ?? '',
-      r.ecriture_id ?? '', r.feuille_signee ? 'oui' : 'non',
+      r.ecriture_id ?? '', r.feuille,
     ])),
     'utf-8',
   );
@@ -931,46 +950,35 @@ async function telechargerJustificatifsEcritures(
 async function telechargerRemboursements(
   db: DbWrapper,
   groupId: string,
-  bornes: BornesExercice,
+  remboursementsRows: Record<string, unknown>[],
   racine: string,
   storage: Storage,
 ) {
-  const rembs = await db
-    .prepare(
-      `SELECT id, demandeur
-         FROM remboursements
-        WHERE group_id = ?
-          AND COALESCE(date_depense, created_at) >= ?
-          AND COALESCE(date_depense, created_at) <= ?
-        ORDER BY COALESCE(date_depense, created_at), id`,
-    )
-    .all<{ id: string; demandeur: string | null }>(groupId, bornes.debut, bornes.finInclusiveTs);
-
-  for (const r of rembs) {
+  for (const row of remboursementsRows) {
+    const r = { id: String(row.id), demandeur: (row.demandeur as string | null) ?? null };
     const dossier = join(racine, '02-remboursements', dossierRemboursement(r));
 
     // La feuille stockée imprime en clair l'IBAN du demandeur, et l'archive
     // part vers un Drive partagé : on n'en copie jamais le blob. On écrit à
     // sa place la même feuille régénérée, coordonnées bancaires masquées
-    // (`export/feuilles.ts`, ticket #43). Pas de feuille générée => pas de
-    // `feuille.pdf`. Son nom est réservé AVANT les justificatifs : un ticket
-    // uploadé sous le nom « feuille.pdf » sera suffixé, pas écrasé.
+    // (`export/feuilles.ts`, tickets #43 et #208). Demande jamais signée =>
+    // pas de `feuille.pdf`. Son nom est réservé AVANT les justificatifs : un
+    // ticket uploadé sous le nom « feuille.pdf » sera suffixé, pas écrasé.
     try {
       const feuille = await feuilleArchiveMasquee(groupId, r.id);
       if (feuille) {
         nomsUtilises.set(dossier, new Set([...(nomsUtilises.get(dossier) ?? []), 'feuille.pdf']));
-        await ecrireAtomique(join(dossier, 'feuille.pdf'), feuille);
+        await ecrireAtomique(join(dossier, 'feuille.pdf'), feuille.pdf);
+        if (feuille.origine === 'reconstituee' && !feuille.empreinteConforme) {
+          feuillesReconstitueesHorsEmpreinte.push(ligneControleRemboursement(
+            row, 'le contenu actuel de la demande diffère de l’empreinte (data_hash) de ses signatures',
+          ));
+        }
       }
     } catch (err) {
       // Une feuille qui ne se régénère pas ne fait pas tomber l'export : elle
       // est consignée dans les contrôles du README (cf. `main`).
-      feuillesEnEchec.push({
-        id: r.id,
-        date: null,
-        libelle: r.demandeur ?? '',
-        montantCents: 0,
-        detail: err instanceof Error ? err.message : String(err),
-      });
+      feuillesEnEchec.push(ligneControleRemboursement(row, err instanceof Error ? err.message : String(err)));
     }
 
     const lignes = await db
@@ -1045,6 +1053,16 @@ async function telechargerDepotsOrphelins(
       await ecrireJustificatif(j, j.obsolete_at ? join(dossier, '_obsoletes') : dossier, storage);
     }
   }
+}
+
+function ligneControleRemboursement(r: Record<string, unknown>, detail: string): LigneControle {
+  return {
+    id: String(r.id),
+    date: (r.date_depense as string | null) ?? (r.created_at ? String(r.created_at).slice(0, 10) : null),
+    libelle: String(r.demandeur ?? ''),
+    montantCents: Number(r.total_cents ?? 0),
+    detail,
+  };
 }
 
 main().catch((err) => {
