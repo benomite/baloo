@@ -1,7 +1,3 @@
-// Ticket #43 : la feuille de remboursement du dossier d'exercice est la
-// feuille courante régénérée avec l'IBAN / BIC masqués, et seulement pour
-// les demandes qui ont eu une feuille générée.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createClient } from '@libsql/client';
 import { wrapClient, type DbWrapper } from '../../../db';
@@ -13,8 +9,9 @@ vi.mock('../../../db', async (importOriginal) => ({
   getDb: () => db,
 }));
 
-import { feuilleArchiveMasquee } from '../feuilles';
+import { feuilleArchiveMasquee, origineFeuille, type FeuilleArchive } from '../feuilles';
 import { renderFeuilleRemboursementCourante } from '../../remboursement-signing';
+import { computeRemboursementHash, getRemboursement, listLignes } from '../../remboursements';
 
 const IBAN = 'FR76 3000 6000 0112 3456 7890 189';
 const BIC = 'AGRIFRPP882';
@@ -72,55 +69,156 @@ async function ajouterFeuille(id: string, uploadedAt: string, obsolete: string |
     .run(id, obsolete, uploadedAt);
 }
 
-describe('feuilleArchiveMasquee', () => {
+async function empreinteActuelle(): Promise<string> {
+  const rbt = await getRemboursement({ groupId: 'g' }, 'RBT-1');
+  return computeRemboursementHash(rbt!, await listLignes('RBT-1'));
+}
+
+async function signerAvecEmpreinteActuelle() {
+  await db.prepare(`UPDATE signatures SET data_hash = ? WHERE superseded_at IS NULL`).run(await empreinteActuelle());
+  await db
+    .prepare(
+      `INSERT INTO signatures VALUES
+        ('S2', 'remboursement', 'RBT-1', 'tresorier', NULL, 'tres@ex.org', 'Trésorière Valide',
+         ?, 'S1', ?, '198.51.100.4', NULL,
+         '2026-07-20T18:30:00Z', NULL, NULL, NULL, '2026-07-20T18:30:00Z')`,
+    )
+    .run(await empreinteActuelle(), 'e'.repeat(64));
+}
+
+function contenu(feuille: FeuilleArchive | null): string {
+  expect(feuille).not.toBeNull();
+  return contenuLisiblePdf(feuille!.pdf);
+}
+
+function expectSansCoordonneesBancaires(texte: string) {
+  expect(texte).not.toContain(sansEspaces(IBAN));
+  expect(texte).not.toContain('34567890189');
+  expect(texte).not.toContain(BIC);
+  expect(texte).toContain('masquédanscettecopie');
+}
+
+describe('feuilleArchiveMasquee : feuille enregistrée', () => {
   it('régénère la feuille courante : même contenu et mêmes signatures, sans IBAN ni BIC', async () => {
     await ajouterFeuille('JUS-OLD', '2026-07-12T10:00:01Z');
     await ajouterFeuille('JUS-NEW', '2026-07-15T08:00:00Z');
-    const buf = await feuilleArchiveMasquee('g', 'RBT-1');
-    expect(buf).not.toBeNull();
-    const contenu = contenuLisiblePdf(buf!);
+    const feuille = await feuilleArchiveMasquee('g', 'RBT-1');
+    expect(feuille?.origine).toBe('enregistree');
+    const texte = contenu(feuille);
 
-    expect(contenu).not.toContain(sansEspaces(IBAN));
-    expect(contenu).not.toContain('34567890189');
-    expect(contenu).not.toContain(BIC);
-    expect(contenu).toContain('masquédanscettecopie');
-
-    expect(contenu).toContain('RBT-1');
-    expect(contenu).toContain('JeanTest');
-    expect(contenu).toContain('Métro');
-    expect(contenu).toContain('Demandeur:JeanTest');
-    expect(contenu).toContain('IP203.0.113.7');
-    expect(contenu).toContain('a'.repeat(32));
-    // Chaîne COURANTE seulement, comme la feuille stockée.
-    expect(contenu).not.toContain('SignatairePérimé');
-    // Date de la dernière génération de la feuille stockée.
-    expect(contenu).toContain('DocumentgénéréparBaloole2026-07-15');
+    expectSansCoordonneesBancaires(texte);
+    expect(texte).toContain('RBT-1');
+    expect(texte).toContain('JeanTest');
+    expect(texte).toContain('Métro');
+    expect(texte).toContain('Demandeur:JeanTest');
+    expect(texte).toContain('IP203.0.113.7');
+    expect(texte).toContain('a'.repeat(32));
+    expect(texte).not.toContain('SignatairePérimé');
+    expect(texte).toContain('DocumentgénéréparBaloole2026-07-15');
   });
 
   it('la feuille de l’app (rendu par défaut) imprime toujours l’IBAN et le BIC', async () => {
-    const contenu = contenuLisiblePdf(
+    const texte = contenuLisiblePdf(
       await renderFeuilleRemboursementCourante({ groupId: 'g', rbtId: 'RBT-1', submittedAt: '2026-07-15' }),
     );
-    expect(contenu).toContain(sansEspaces(IBAN));
-    expect(contenu).toContain(BIC);
+    expect(texte).toContain(sansEspaces(IBAN));
+    expect(texte).toContain(BIC);
+  });
+});
+
+describe('feuilleArchiveMasquee : demande signée sans feuille enregistrée', () => {
+  it('reconstitue la feuille depuis la demande et ses signatures d’origine, IBAN masqué', async () => {
+    await signerAvecEmpreinteActuelle();
+    const feuille = await feuilleArchiveMasquee('g', 'RBT-1');
+    expect(feuille?.origine).toBe('reconstituee');
+    const texte = contenu(feuille);
+
+    expectSansCoordonneesBancaires(texte);
+    expect(texte).toContain('RBT-1');
+    expect(texte).toContain('Métro');
+    expect(texte).toContain('Demandeur:JeanTest');
+    expect(texte).toContain('TrésorièreValide');
+    expect(texte).toContain('IP203.0.113.7');
+    expect(texte).toContain('IP198.51.100.4');
+    expect(texte).not.toContain('SignatairePérimé');
   });
 
-  it('aucune feuille générée : pas de feuille dans l’archive', async () => {
-    expect(await feuilleArchiveMasquee('g', 'RBT-1')).toBeNull();
+  it('porte la date de la dernière signature, pas celle de l’export', async () => {
+    await signerAvecEmpreinteActuelle();
+    const texte = contenu(await feuilleArchiveMasquee('g', 'RBT-1'));
+    expect(texte).toContain('DocumentgénéréparBaloole2026-07-20');
+    expect(texte).not.toContain(`DocumentgénéréparBaloole${new Date().toISOString().slice(0, 10)}`);
   });
 
-  it('seulement des feuilles obsolètes : pas de feuille, comme `feuille_signee`', async () => {
+  it('est conforme quand la demande correspond à l’empreinte signée', async () => {
+    await signerAvecEmpreinteActuelle();
+    expect(await feuilleArchiveMasquee('g', 'RBT-1')).toMatchObject({ origine: 'reconstituee', empreinteConforme: true });
+  });
+
+  it('n’est pas conforme quand la demande a changé depuis la signature', async () => {
+    await signerAvecEmpreinteActuelle();
+    await db.prepare(`UPDATE remboursement_lignes SET amount_cents = 9900 WHERE id = 'L1'`).run();
+    expect(await feuilleArchiveMasquee('g', 'RBT-1')).toMatchObject({ origine: 'reconstituee', empreinteConforme: false });
+  });
+
+  it('n’est pas conforme quand une seule signature porte une autre empreinte', async () => {
+    await signerAvecEmpreinteActuelle();
+    await db.prepare(`UPDATE signatures SET data_hash = ? WHERE id = 'S2'`).run('f'.repeat(64));
+    expect(await feuilleArchiveMasquee('g', 'RBT-1')).toMatchObject({ empreinteConforme: false });
+  });
+
+  it('seules des feuilles obsolètes : reconstituée, la demande reste signée', async () => {
     await ajouterFeuille('JUS-OBS', '2026-07-12T10:00:01Z', '2026-08-01T00:00:00Z');
-    expect(await feuilleArchiveMasquee('g', 'RBT-1')).toBeNull();
+    expect((await feuilleArchiveMasquee('g', 'RBT-1'))?.origine).toBe('reconstituee');
   });
 
-  it('ne lit pas la feuille d’un autre groupe', async () => {
+  it('ne lit pas la feuille enregistrée d’un autre groupe', async () => {
     await db
       .prepare(
         `INSERT INTO justificatifs (id, group_id, file_path, original_filename, entity_type, entity_id, uploaded_at)
          VALUES ('JUS-X', 'autre', 'x.pdf', 'x.pdf', 'remboursement_feuille', 'RBT-1', '2026-07-15T08:00:00Z')`,
       )
       .run();
+    expect((await feuilleArchiveMasquee('g', 'RBT-1'))?.origine).toBe('reconstituee');
+  });
+
+  it('n’écrit rien en base : ni feuille enregistrée, ni signature', async () => {
+    await signerAvecEmpreinteActuelle();
+    await ajouterFeuille('JUS-OBS', '2026-07-12T10:00:01Z', '2026-08-01T00:00:00Z');
+    const avant = {
+      justificatifs: await db.prepare('SELECT * FROM justificatifs ORDER BY id').all(),
+      signatures: await db.prepare('SELECT * FROM signatures ORDER BY id').all(),
+    };
+    await feuilleArchiveMasquee('g', 'RBT-1');
+    expect(await db.prepare('SELECT * FROM justificatifs ORDER BY id').all()).toEqual(avant.justificatifs);
+    expect(await db.prepare('SELECT * FROM signatures ORDER BY id').all()).toEqual(avant.signatures);
+  });
+});
+
+describe('feuilleArchiveMasquee : demande jamais signée', () => {
+  it('pas de feuille dans l’archive', async () => {
+    await db.prepare(`DELETE FROM signatures`).run();
     expect(await feuilleArchiveMasquee('g', 'RBT-1')).toBeNull();
+  });
+
+  it('seulement des signatures périmées : pas de feuille', async () => {
+    await db.prepare(`UPDATE signatures SET superseded_at = '2026-08-01T00:00:00Z'`).run();
+    expect(await feuilleArchiveMasquee('g', 'RBT-1')).toBeNull();
+  });
+});
+
+describe('origineFeuille', () => {
+  it('enregistrée quand une feuille courante est en base', async () => {
+    await ajouterFeuille('JUS-NEW', '2026-07-15T08:00:00Z');
+    expect(await origineFeuille('g', 'RBT-1')).toBe('enregistree');
+  });
+
+  it('reconstituée quand la demande est signée sans feuille enregistrée', async () => {
+    expect(await origineFeuille('g', 'RBT-1')).toBe('reconstituee');
+  });
+
+  it('jamais signée sans signature active ni feuille', async () => {
+    await db.prepare(`UPDATE signatures SET superseded_at = '2026-08-01T00:00:00Z'`).run();
+    expect(await origineFeuille('g', 'RBT-1')).toBe('jamais_signee');
   });
 });

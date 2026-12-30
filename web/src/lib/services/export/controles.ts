@@ -25,6 +25,8 @@ export interface Controle {
     | 'depot_orphelin'
     | 'blob_manquant'
     | 'feuille_non_reproduite'
+    | 'feuille_reconstituee_hors_empreinte'
+    | 'remb_jamais_signe'
     | 'ecriture_non_rapprochee'
     | 'ecriture_brouillon'
     | 'ecart_miroir'

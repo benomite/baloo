@@ -1,24 +1,15 @@
-// Feuille de remboursement dans le dossier d'exercice (ticket #43).
-//
-// La feuille stockée (`justificatifs.entity_type = 'remboursement_feuille'`)
-// imprime l'IBAN / BIC du demandeur en clair : on ne la copie pas. On
-// RÉGÉNÈRE à la place la même feuille — même rendu que celui de la
-// signature (`renderFeuilleRemboursementCourante`), mêmes données, même
-// chaîne de signatures, même date de génération — avec les coordonnées
-// bancaires remplacées par une mention. L'IBAN n'est jamais écrit dans le
-// fichier : rien à extraire d'un calque ou d'un texte caché.
-//
-// La feuille stockée elle-même n'est pas touchée : l'app, l'envoi pour
-// paiement et `pnpm export:dump` continuent de lire l'originale.
-
 import { getDb } from '../../db';
 import { renderFeuilleRemboursementCourante } from '../remboursement-signing';
+import { computeRemboursementHash, getRemboursement, listLignes } from '../remboursements';
+import { listSignatures } from '../signatures';
 
-// `null` : la demande n'a jamais eu de feuille générée (ou seulement des
-// versions marquées obsolètes) — pas de feuille dans son dossier, comme
-// le dit la colonne `feuille_signee` de `remboursements.csv`, qui lit la
-// même condition.
-export async function feuilleArchiveMasquee(groupId: string, rbtId: string): Promise<Buffer | null> {
+export type OrigineFeuille = 'enregistree' | 'reconstituee' | 'jamais_signee';
+
+export type FeuilleArchive =
+  | { origine: 'enregistree'; pdf: Buffer }
+  | { origine: 'reconstituee'; pdf: Buffer; empreinteConforme: boolean };
+
+async function dateDerniereFeuilleEnregistree(groupId: string, rbtId: string): Promise<string | null> {
   const courante = await getDb()
     .prepare(
       `SELECT uploaded_at FROM justificatifs
@@ -28,13 +19,39 @@ export async function feuilleArchiveMasquee(groupId: string, rbtId: string): Pro
         LIMIT 1`,
     )
     .get<{ uploaded_at: string }>(groupId, rbtId);
-  if (!courante) return null;
+  return courante ? String(courante.uploaded_at).slice(0, 10) : null;
+}
 
+export async function origineFeuille(groupId: string, rbtId: string): Promise<OrigineFeuille> {
+  if (await dateDerniereFeuilleEnregistree(groupId, rbtId)) return 'enregistree';
+  return (await listSignatures('remboursement', rbtId)).length > 0 ? 'reconstituee' : 'jamais_signee';
+}
+
+export async function feuilleArchiveMasquee(groupId: string, rbtId: string): Promise<FeuilleArchive | null> {
+  const enregistreeLe = await dateDerniereFeuilleEnregistree(groupId, rbtId);
+  if (enregistreeLe) {
+    return { origine: 'enregistree', pdf: await feuilleMasqueeDatee(groupId, rbtId, enregistreeLe) };
+  }
+
+  const signatures = await listSignatures('remboursement', rbtId);
+  const derniereSignature = signatures.at(-1);
+  if (!derniereSignature) return null;
+
+  const rbt = await getRemboursement({ groupId }, rbtId);
+  if (!rbt) throw new Error(`Remboursement ${rbtId} introuvable.`);
+  const empreinteActuelle = computeRemboursementHash(rbt, await listLignes(rbtId));
+  return {
+    origine: 'reconstituee',
+    pdf: await feuilleMasqueeDatee(groupId, rbtId, derniereSignature.server_timestamp.slice(0, 10)),
+    empreinteConforme: signatures.every((s) => s.data_hash === empreinteActuelle),
+  };
+}
+
+async function feuilleMasqueeDatee(groupId: string, rbtId: string, date: string): Promise<Buffer> {
   return await renderFeuilleRemboursementCourante({
     groupId,
     rbtId,
-    // La date que porte la feuille stockée : celle de sa dernière génération.
-    submittedAt: String(courante.uploaded_at).slice(0, 10),
+    submittedAt: date,
     masquerCoordonneesBancaires: true,
   });
 }
