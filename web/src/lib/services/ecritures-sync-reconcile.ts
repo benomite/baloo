@@ -50,11 +50,11 @@ export interface BalooRow {
    */
   hasImputation: boolean;
   /**
-   * Vrai si l'écriture est hors résultat (cat-flux-structures) : elle n'est
-   * jamais dans le journal /recettedepense, donc jamais « disparue du journal ».
-   * Exclue de la détection supprimee_cw.
+   * Vrai si l'écriture Comptaweb n'est pas dans le journal /recettedepense
+   * (saisie par une autre structure, lue dans le rapprochement) : jamais
+   * « disparue du journal », donc exclue de la détection supprimee_cw.
    */
-  horsResultat?: boolean;
+  horsJournal?: boolean;
   /**
    * Groupe de ventilation d'un brouillon éclaté. Une LIGNE de ce groupe n'est
    * pas un mouvement bancaire : elle n'est jamais promue seule par match
@@ -332,14 +332,14 @@ export function reconcile(
       });
     } else if (
       hasRange &&
-      !row.horsResultat &&
+      !row.horsJournal &&
       row.comptawebEcritureId >= minId &&
       row.comptawebEcritureId <= maxId &&
       row.dateEcriture >= minDate &&
       row.dateEcriture <= maxDate
     ) {
       // Reliée, dans la plage couverte (ids + exercice), absente, ET pas
-      // hors-résultat → vraie suppression.
+      // hors journal → vraie suppression.
       plan.deletions.push(row.id);
     }
     // Sinon (hors plage) : intouchée.

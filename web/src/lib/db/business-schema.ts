@@ -1230,6 +1230,9 @@ export async function ensureReconcileSchema(db: DbWrapper): Promise<void> {
   if (ecoCols.length > 0 && !ecoCols.some((c) => c.name === 'cw_signature')) {
     await db.exec('ALTER TABLE ecritures ADD COLUMN cw_signature TEXT');
   }
+  if (ecoCols.length > 0 && !ecoCols.some((c) => c.name === 'cw_hors_journal')) {
+    await db.exec('ALTER TABLE ecritures ADD COLUMN cw_hors_journal INTEGER');
+  }
 
   // 2. nouvelles colonnes sync_runs (la table existe : ensureSyncRunsSchema avant)
   const srCols = await db.prepare('PRAGMA table_info(sync_runs)').all<{ name: string }>();

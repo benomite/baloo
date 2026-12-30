@@ -56,7 +56,7 @@ const DDL = `
     category_id TEXT, mode_paiement_id TEXT, activite_id TEXT, carte_id TEXT, numero_piece TEXT,
     cw_numero_piece TEXT, status TEXT NOT NULL DEFAULT 'draft', justif_attendu INTEGER NOT NULL DEFAULT 1,
     comptaweb_synced INTEGER NOT NULL DEFAULT 0, ligne_bancaire_id INTEGER,
-    ligne_bancaire_sous_index INTEGER, comptaweb_ecriture_id INTEGER, cw_signature TEXT,
+    ligne_bancaire_sous_index INTEGER, comptaweb_ecriture_id INTEGER, cw_signature TEXT, cw_hors_journal INTEGER,
     libelle_origine TEXT, ventilation_group_id TEXT, notes TEXT,
     created_at TEXT NOT NULL DEFAULT '2026-08-24T00:00:00Z',
     updated_at TEXT NOT NULL DEFAULT '2026-08-24T00:00:00Z'
