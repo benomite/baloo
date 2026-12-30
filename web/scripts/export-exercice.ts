@@ -958,12 +958,6 @@ async function telechargerRemboursements(
     const r = { id: String(row.id), demandeur: (row.demandeur as string | null) ?? null };
     const dossier = join(racine, '02-remboursements', dossierRemboursement(r));
 
-    // La feuille stockée imprime en clair l'IBAN du demandeur, et l'archive
-    // part vers un Drive partagé : on n'en copie jamais le blob. On écrit à
-    // sa place la même feuille régénérée, coordonnées bancaires masquées
-    // (`export/feuilles.ts`, tickets #43 et #208). Demande jamais signée =>
-    // pas de `feuille.pdf`. Son nom est réservé AVANT les justificatifs : un
-    // ticket uploadé sous le nom « feuille.pdf » sera suffixé, pas écrasé.
     try {
       const feuille = await feuilleArchiveMasquee(groupId, r.id);
       if (feuille) {

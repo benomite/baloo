@@ -1,20 +1,3 @@
-// Feuille de remboursement dans le dossier d'exercice (tickets #43 et #208).
-//
-// La feuille stockée (`justificatifs.entity_type = 'remboursement_feuille'`)
-// imprime l'IBAN / BIC du demandeur en clair : on ne la copie pas. On
-// RÉGÉNÈRE à la place la même feuille — même rendu que celui de la
-// signature (`renderFeuilleRemboursementCourante`), mêmes données, même
-// chaîne de signatures — avec les coordonnées bancaires remplacées par une
-// mention. L'IBAN n'est jamais écrit dans le fichier.
-//
-// Une demande signée dont le PDF n'a jamais été enregistré (rendu en échec
-// sur Vercel avant `ca7cc80`, ticket #208) a sa feuille reconstituée de la
-// même façon, datée de sa dernière signature. Une demande sans signature
-// active (import Airtable) n'a pas de feuille : rien n'a été signé.
-//
-// Rien n'est écrit en base ni dans le store : l'app, l'envoi pour paiement
-// et `pnpm export:dump` continuent de lire les feuilles originales.
-
 import { getDb } from '../../db';
 import { renderFeuilleRemboursementCourante } from '../remboursement-signing';
 import { computeRemboursementHash, getRemboursement, listLignes } from '../remboursements';
@@ -44,7 +27,6 @@ export async function origineFeuille(groupId: string, rbtId: string): Promise<Or
   return (await listSignatures('remboursement', rbtId)).length > 0 ? 'reconstituee' : 'jamais_signee';
 }
 
-// `null` : la demande n'a aucune signature active ni feuille enregistrée.
 export async function feuilleArchiveMasquee(groupId: string, rbtId: string): Promise<FeuilleArchive | null> {
   const enregistreeLe = await dateDerniereFeuilleEnregistree(groupId, rbtId);
   if (enregistreeLe) {

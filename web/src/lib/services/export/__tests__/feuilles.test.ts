@@ -1,7 +1,3 @@
-// Tickets #43 et #208 : la feuille de remboursement du dossier d'exercice est
-// régénérée avec l'IBAN / BIC masqués, qu'elle ait été enregistrée ou non,
-// dès que la demande a une signature active.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createClient } from '@libsql/client';
 import { wrapClient, type DbWrapper } from '../../../db';
